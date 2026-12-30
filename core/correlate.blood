@@ -86,51 +86,51 @@ pub fn correlate_findings(findings: Vec<HuntFinding>, warnings: Vec<str>) -> Hun
         }
 
         if has_tag_prefix(f, "attack.t1059") || has_tag_prefix(f, "attack.t1055") || f.rule_id == "BYARA-001" || f.rule_id == "BYARA-004" {
-            if exec_ev.len() < 8u64 { exec_ev.push(lbl.clone()) }
+            if exec_ev.len() < 8u64 { push_unique_str(mut exec_ev, lbl) }
             push_unique_str(mut exec_tools, f.tool)
         }
         if has_tag_prefix(f, "attack.t1071") || has_tag_prefix(f, "attack.t1090") || f.rule_id == "PCAP-SEC-004" || f.rule_id == "PCAP-SEC-001" || f.rule_id == "BYARA-012" {
-            if c2_ev.len() < 8u64 { c2_ev.push(lbl.clone()) }
+            if c2_ev.len() < 8u64 { push_unique_str(mut c2_ev, lbl) }
             push_unique_str(mut c2_tools, f.tool)
         }
         if has_tag_prefix(f, "attack.t1003") || has_tag_prefix(f, "attack.t1558") || f.rule_id == "BYARA-005" || f.rule_id == "BYARA-017" {
-            if cred_ev.len() < 8u64 { cred_ev.push(lbl.clone()) }
+            if cred_ev.len() < 8u64 { push_unique_str(mut cred_ev, lbl) }
             push_unique_str(mut cred_tools, f.tool)
         }
         if has_tag_prefix(f, "attack.t1040") || has_tag_prefix(f, "attack.t1048") || f.rule_id == "PCAP-SEC-003" || f.rule_id == "PCAP-SEC-010" || f.rule_id == "PCAP-SEC-012" {
-            if exfil_ev.len() < 8u64 { exfil_ev.push(lbl.clone()) }
+            if exfil_ev.len() < 8u64 { push_unique_str(mut exfil_ev, lbl) }
             push_unique_str(mut exfil_tools, f.tool)
         }
         if f.tool == "blood-sbom" && (has_tag_prefix(f, "ffi") || has_tag_prefix(f, "cwe-119") || has_tag_prefix(f, "cwe-354") || has_tag_prefix(f, "cwe-1104") || has_tag_prefix(f, "cwe-22")) {
-            if supply_ev.len() < 8u64 { supply_ev.push(lbl.clone()) }
+            if supply_ev.len() < 8u64 { push_unique_str(mut supply_ev, lbl) }
             push_unique_str(mut supply_tools, f.tool)
         }
         if f.tool != "blood-sbom" && severity_rank(f.severity) >= 2u8 {
-            if runtime_ev.len() < 8u64 { runtime_ev.push(lbl.clone()) }
+            if runtime_ev.len() < 8u64 { push_unique_str(mut runtime_ev, lbl) }
             push_unique_str(mut runtime_tools, f.tool)
         }
         if f.rule_id.starts_with("EVTX-TAMPER") || has_tag_prefix(f, "attack.t1070") || has_tag_prefix(f, "attack.t1562") || f.rule_id == "BYARA-022" {
-            if evade_ev.len() < 8u64 { evade_ev.push(lbl.clone()) }
+            if evade_ev.len() < 8u64 { push_unique_str(mut evade_ev, lbl) }
             push_unique_str(mut evade_tools, f.tool)
         }
         if has_tag_prefix(f, "attack.t1486") || has_tag_prefix(f, "attack.t1490") || f.rule_id == "BYARA-007" {
-            if ransom_ev.len() < 8u64 { ransom_ev.push(lbl.clone()) }
+            if ransom_ev.len() < 8u64 { push_unique_str(mut ransom_ev, lbl) }
             push_unique_str(mut ransom_tools, f.tool)
         }
         if has_tag_prefix(f, "attack.t1046") || has_tag_prefix(f, "attack.t1557") || f.rule_id == "PCAP-SEC-005" || f.rule_id == "PCAP-SEC-009" {
-            if disc_ev.len() < 8u64 { disc_ev.push(lbl.clone()) }
+            if disc_ev.len() < 8u64 { push_unique_str(mut disc_ev, lbl) }
             push_unique_str(mut disc_tools, f.tool)
         }
         if has_tag_prefix(f, "attack.t1210") || has_tag_prefix(f, "attack.t1021") || has_tag_prefix(f, "attack.lateral-movement") || f.rule_id == "PCAP-SEC-011" {
-            if lat_ev.len() < 8u64 { lat_ev.push(lbl.clone()) }
+            if lat_ev.len() < 8u64 { push_unique_str(mut lat_ev, lbl) }
             push_unique_str(mut lat_tools, f.tool)
         }
         if has_tag_prefix(f, "secret") || has_tag_prefix(f, "cleartext") || has_tag_prefix(f, "attack.t1552") {
-            if secret_ev.len() < 8u64 { secret_ev.push(lbl.clone()) }
+            if secret_ev.len() < 8u64 { push_unique_str(mut secret_ev, lbl) }
             push_unique_str(mut secret_tools, f.tool)
         }
         if has_tag_prefix(f, "cwe-327") || has_tag_prefix(f, "cwe-295") || f.rule_id == "PCAP-SEC-006" || f.rule_id == "PCAP-SEC-011" || f.rule_id == "PCAP-SEC-012" {
-            if crypto_ev.len() < 8u64 { crypto_ev.push(lbl.clone()) }
+            if crypto_ev.len() < 8u64 { push_unique_str(mut crypto_ev, lbl) }
             push_unique_str(mut crypto_tools, f.tool)
         }
     }
