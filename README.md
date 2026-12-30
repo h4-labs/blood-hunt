@@ -4,7 +4,7 @@ Zero-authority cross-domain DFIR and AppSec correlation engine in pure **Blood `
 
 - **Core isolation:** `core/` and `wasm/` declare `deps: []`, `caps: []`, `test_caps: []`.
 - **Minimal CLI authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]`.
-- **Zero-import WASM32:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`314,124 B`, SHA-256 `c3ce182180b91ed8c8844c1e55ada1773bcb37085b6e5dce57be3eaf293e240c`) — drop multiple `.json`/`.sarif` reports and switch between Global and Entity-Scoped correlation directly in your browser.
+- **Zero-import WASM32:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`316,495 B`, SHA-256 `48d435fc6c0a5929f463db3c1a125aef6faa15dfb78bde7ba9093fb90a3028bc`) — drop multiple `.json`/`.sarif` reports and switch between Global and Entity-Scoped correlation directly in your browser.
 - **Verification:** `blood check`, `blood lint` (`0` findings), `5/5` tests, `--fuzz 2s` (`10,564` cases / `390` edges), `9/9` compile-time capability leak controls, `4/4` formal state-machine models with mutant proofs, and `13/13` stdio MCP checks.
 
 ## Correlation Rules (`HUNT-CORR-001..009`)
