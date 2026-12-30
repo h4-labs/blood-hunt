@@ -25,7 +25,7 @@ msgs = [json.loads(ln) for ln in proc.stdout.splitlines() if ln.strip()]
 by_id = {m.get("id"): m for m in msgs}
 assert len(msgs) == 13
 assert by_id[1]["result"]["serverInfo"]["name"] == "blood-hunt"
-assert by_id[1]["result"]["serverInfo"]["version"] == "0.2.1"
+assert by_id[1]["result"]["serverInfo"]["version"] == "0.2.2"
 assert len(by_id[2]["result"]["tools"]) == 7
 sarif = json.loads(by_id[3]["result"]["content"][0]["text"])
 assert sarif["version"] == "2.1.0" and len(sarif["runs"][0]["results"]) >= 1

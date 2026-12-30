@@ -4,8 +4,8 @@ Zero-authority cross-domain DFIR and AppSec correlation engine in pure **Blood `
 
 - **Core isolation:** `core/` and `wasm/` declare `deps: []`, `caps: []`, `test_caps: []`.
 - **Minimal CLI authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]`.
-- **Zero-import WASM32:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`316,495 B`, SHA-256 `48d435fc6c0a5929f463db3c1a125aef6faa15dfb78bde7ba9093fb90a3028bc`) — drop multiple `.json`/`.sarif` reports and switch between Global and Entity-Scoped correlation directly in your browser.
-- **Verification:** `blood check`, `blood lint` (`0` findings), `5/5` tests, `--fuzz 2s` (`10,564` cases / `390` edges), `9/9` compile-time capability leak controls, `4/4` formal state-machine models with mutant proofs, and `13/13` stdio MCP checks.
+- **Zero-import WASM32:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`320,339 B`, SHA-256 `423e402dbf301df0dbcb51c3f704c9ab3ed2b1a6b8bf3540fadd6b4e85544e9f`) — drop multiple `.json`/`.sarif` reports (incl. `blood-evtx v0.4.0` `correlations` and `blood-pcap v0.4.0` `PCAP-SEC-013..015`) and switch between Global and Entity-Scoped correlation directly in your browser.
+- **Verification:** `blood check`, `blood lint` (`0` findings), `5/5` tests, `--fuzz 2s` (`10,615` cases / `391` edges), `9/9` compile-time capability leak controls, `4/4` formal state-machine models with mutant proofs, and `13/13` stdio MCP checks.
 
 ## Correlation Rules (`HUNT-CORR-001..009`)
 

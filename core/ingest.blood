@@ -276,6 +276,9 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                     else if rid == "PCAP-SEC-010" { tgs.push("attack.t1048.003"); tgs.push("attack.exfiltration") }
                     else if rid == "PCAP-SEC-011" { tgs.push("attack.t1210"); tgs.push("attack.lateral-movement"); tgs.push("smb") }
                     else if rid == "PCAP-SEC-012" { tgs.push("attack.t1040"); tgs.push("cleartext"); tgs.push("secret") }
+                    else if rid == "PCAP-SEC-013" { tgs.push("attack.t1557.001"); tgs.push("attack.credential-access"); tgs.push("coercion") }
+                    else if rid == "PCAP-SEC-014" { tgs.push("attack.t1040"); tgs.push("cleartext"); tgs.push("cwe-319") }
+                    else if rid == "PCAP-SEC-015" { tgs.push("attack.t1040"); tgs.push("cleartext"); tgs.push("secret") }
                     out.push(HuntFinding {
                         tool: "blood-pcap"
                         source_file: source_name.clone()
@@ -376,6 +379,30 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                         tags: ["attack.defense-evasion", "attack.t1070"]
                     })
                     continue(ti + 1u64)
+                }
+            }
+            .None => {}
+        }
+        match j_opt(root, "correlations") {
+            .Some(cc) => {
+                let ccur = cc
+                loop (ci: u64 = 0u64) {
+                    if ci >= MAX_FINDINGS || out.len() >= MAX_FINDINGS { break }
+                    let c = match j_next_elem(mut ccur) { .Some(x) => x, .None => break }
+                    let comp = j_str(c, "computer")
+                    let ent = if comp.len() > 0u64 { normalize_entity(comp) } else { src_ent.clone() }
+                    out.push(HuntFinding {
+                        tool: "blood-evtx"
+                        source_file: source_name.clone()
+                        rule_id: j_str(c, "rule_id")
+                        severity: parse_severity(j_str(c, "severity"))
+                        artifact: src_val.clone()
+                        entity: ent
+                        timestamp: j_str(c, "timestamp")
+                        message: j_str(c, "title")
+                        tags: j_str_array(c, "tags")
+                    })
+                    continue(ci + 1u64)
                 }
             }
             .None => {}
