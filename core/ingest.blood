@@ -279,6 +279,9 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                     else if rid == "PCAP-SEC-013" { tgs.push("attack.t1557.001"); tgs.push("attack.credential-access"); tgs.push("coercion") }
                     else if rid == "PCAP-SEC-014" { tgs.push("attack.t1040"); tgs.push("cleartext"); tgs.push("cwe-319") }
                     else if rid == "PCAP-SEC-015" { tgs.push("attack.t1040"); tgs.push("cleartext"); tgs.push("secret") }
+                    else if rid == "PCAP-SEC-016" { tgs.push("attack.t1558.003"); tgs.push("attack.credential-access"); tgs.push("kerberos"); tgs.push("cwe-327") }
+                    else if rid == "PCAP-SEC-017" { tgs.push("attack.t1552"); tgs.push("attack.credential-access"); tgs.push("cleartext"); tgs.push("secret"); tgs.push("ldap") }
+                    else if rid == "PCAP-SEC-018" { tgs.push("attack.t1021.001"); tgs.push("attack.lateral-movement"); tgs.push("rdp"); tgs.push("cwe-319") }
                     out.push(HuntFinding {
                         tool: "blood-pcap"
                         source_file: source_name.clone()

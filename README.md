@@ -1,6 +1,6 @@
 # blood-hunt
 
-Zero-authority cross-domain DFIR and AppSec correlation engine in pure **Blood `0.0.27`**. Unifies **SARIF 2.1.0** reports (from any scanner) plus native JSON reports from `blood-sbom`, `blood-evtx`, `blood-pcap`, and `blood-yara` into correlated kill-chain alerts, entity-scoped host isolation, chronologically sorted ISO-8601 timelines, deterministic risk scores (`0–100`, Grade `A–F`), Mermaid diagrams, CWE-1236 safe CSV, Markdown briefs, and SARIF 2.1.0 (`properties.tags`, `properties.confidence`, `properties.tools`, `properties.entities`).
+Zero-authority cross-domain DFIR and AppSec correlation engine in pure **Blood `0.0.28`**. Unifies **SARIF 2.1.0** reports (from any scanner) plus native JSON reports from `blood-sbom`, `blood-evtx`, `blood-pcap`, and `blood-yara` into correlated kill-chain alerts, entity-scoped host isolation, chronologically sorted ISO-8601 timelines, deterministic risk scores (`0–100`, Grade `A–F`), Mermaid diagrams, CWE-1236 safe CSV, Markdown briefs, and SARIF 2.1.0 (`properties.tags`, `properties.confidence`, `properties.tools`, `properties.entities`).
 
 - **Core isolation:** `core/` and `wasm/` declare `deps: []`, `caps: []`, `test_caps: []`.
 - **Minimal CLI authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]`.
