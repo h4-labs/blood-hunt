@@ -1,4 +1,4 @@
-// 8 cross-domain kill-chain correlation rules (HUNT-CORR-001..008) (deps: [], caps: []).
+// 9 cross-domain kill-chain correlation rules (HUNT-CORR-001..009) (deps: [], caps: []).
 
 pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
     [
@@ -57,6 +57,13 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             tags: ["crypto", "cwe-327", "cwe-295"]
             description: "Unaudited TLS/crypto dependencies coincide with deprecated wire protocols (TLS < 1.2, SMBv1, SSH-1.x)."
             remediation: "Enforce TLS 1.2+/1.3 AEAD, SMBv3 signing, SSH-2.0, and audited cryptographic providers."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-009", title: "Execution + Binary/Memory Signature + Network C2 Triad"
+            severity: .Critical
+            tags: ["kill-chain", "triad", "high-confidence", "attack.execution", "attack.command-and-control", "attack.t1059", "attack.t1071"]
+            description: "Three or more independent tools converged across execution, payload/memory signatures, and network C2 telemetry."
+            remediation: "Trigger incident containment immediately, preserve endpoint memory/disk/PCAP evidence, and block C2 infrastructure."
         },
     ]
 }

@@ -60,12 +60,13 @@ pub fn csv_safe_cell(s: str) -> str {
 
 pub fn emit_summary(r: HuntReport) -> str {
     let out = std.bytes.Bytes.with_capacity(1024u64)
-    out.push_str("blood-hunt ${VERSION} | Risk: ${r.risk_score}/100 (Grade ${r.risk_grade})\n")
+    out.push_str("blood-hunt ${VERSION} | Scope: ${r.scope} | Risk: ${r.risk_score}/100 (Grade ${r.risk_grade})\n")
     let all_tools = std.text.join(r.tools_seen, ",")
-    out.push_str("Ingested: findings=${r.total_findings} tools=${all_tools} correlations=${r.correlations.len()}\n")
+    out.push_str("Ingested: findings=${r.total_findings} tools=${all_tools} correlations=${r.correlations.len()} timeline=${r.timeline.len()}\n")
     for c in r.correlations {
         let ct = std.text.join(c.tools, ",")
-        out.push_str("  [${severity_str(c.severity)}] ${c.rule_id} ${c.title} (tools=${ct})\n")
+        let ce = std.text.join(c.entities, ",")
+        out.push_str("  [${severity_str(c.severity)}/${c.confidence}] ${c.rule_id} ${c.title} (tools=${ct} entities=${ce})\n")
         for ev in c.evidence { out.push_str("    - $ev\n") }
     }
     std.text.from_utf8_lossy(out.view_of())
@@ -75,10 +76,14 @@ pub fn emit_json(r: HuntReport) -> str {
     let out = std.bytes.Bytes.with_capacity(2048u64)
     out.push_str("{\"schema\":\"blood-hunt-report/v1\",\"version\":")
     push_json_str(mut out, VERSION)
+    out.push_str(",\"scope\":")
+    push_json_str(mut out, r.scope)
     out.push_str(",\"risk_score\":${r.risk_score},\"risk_grade\":")
     push_json_str(mut out, r.risk_grade)
     out.push_str(",\"total_findings\":${r.total_findings},\"tools\":[")
     for i in 0u64..r.tools_seen.len() { if i > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, r.tools_seen[i]) }
+    out.push_str("],\"excluded_tools\":[")
+    for i in 0u64..r.excluded_tools.len() { if i > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, r.excluded_tools[i]) }
     out.push_str("],\"correlations\":[")
     for i in 0u64..r.correlations.len() {
         if i > 0u64 { out.push_byte(44u8) }
@@ -89,14 +94,36 @@ pub fn emit_json(r: HuntReport) -> str {
         push_json_str(mut out, c.title)
         out.push_str(",\"severity\":")
         push_json_str(mut out, severity_str(c.severity))
+        out.push_str(",\"confidence\":")
+        push_json_str(mut out, c.confidence)
         out.push_str(",\"tags\":[")
         for ti in 0u64..c.tags.len() { if ti > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, c.tags[ti]) }
         out.push_str("],\"tools\":[")
         for ti in 0u64..c.tools.len() { if ti > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, c.tools[ti]) }
+        out.push_str("],\"entities\":[")
+        for ei in 0u64..c.entities.len() { if ei > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, c.entities[ei]) }
         out.push_str("],\"evidence\":[")
         for ei in 0u64..c.evidence.len() { if ei > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, c.evidence[ei]) }
         out.push_str("],\"remediation\":")
         push_json_str(mut out, c.remediation)
+        out.push_byte(125u8)
+    }
+    out.push_str("],\"timeline\":[")
+    for i in 0u64..r.timeline.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let te = r.timeline[i]
+        out.push_str("{\"timestamp\":")
+        push_json_str(mut out, te.timestamp)
+        out.push_str(",\"tool\":")
+        push_json_str(mut out, te.tool)
+        out.push_str(",\"rule_id\":")
+        push_json_str(mut out, te.rule_id)
+        out.push_str(",\"severity\":")
+        push_json_str(mut out, severity_str(te.severity))
+        out.push_str(",\"entity\":")
+        push_json_str(mut out, te.entity)
+        out.push_str(",\"message\":")
+        push_json_str(mut out, te.message)
         out.push_byte(125u8)
     }
     out.push_str("],\"warnings\":[")
@@ -140,7 +167,13 @@ pub fn emit_sarif(r: HuntReport) -> str {
         out.push_str(",\"message\":{\"text\":")
         let ev_s = std.text.join(c.evidence, "; ")
         push_json_str(mut out, "${c.title} (${ev_s})")
-        out.push_str("},\"properties\":{\"tags\":[")
+        out.push_str("},\"properties\":{\"confidence\":")
+        push_json_str(mut out, c.confidence)
+        out.push_str(",\"tools\":[")
+        for ti in 0u64..c.tools.len() { if ti > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, c.tools[ti]) }
+        out.push_str("],\"entities\":[")
+        for ei in 0u64..c.entities.len() { if ei > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, c.entities[ei]) }
+        out.push_str("],\"tags\":[")
         for ti in 0u64..c.tags.len() { if ti > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, c.tags[ti]) }
         out.push_str("]}}")
     }
@@ -157,7 +190,12 @@ pub fn emit_mermaid(r: HuntReport) -> str {
     }
     for ci in 0u64..r.correlations.len() {
         let c = r.correlations[ci]
-        out.push_str("  C${ci}[\"${c.rule_id}: ${c.title}\"]\n")
+        let ent_tag = if c.entities.len() > 0u64 {
+            let es = std.text.join(c.entities, ",")
+            let safe_e = es.replace("\"", "'")
+            " (${safe_e})"
+        } else { "" }
+        out.push_str("  C${ci}[\"${c.rule_id}: ${c.title}${ent_tag}\"]\n")
         for tn in c.tools {
             for ti in 0u64..r.tools_seen.len() {
                 if r.tools_seen[ti] == tn {
@@ -172,15 +210,23 @@ pub fn emit_mermaid(r: HuntReport) -> str {
 pub fn emit_markdown(r: HuntReport) -> str {
     let out = std.bytes.Bytes.with_capacity(1024u64)
     out.push_str("# blood-hunt Incident Correlation Brief\n\n")
+    out.push_str("- **Scope:** `${r.scope}`\n")
     out.push_str("- **Risk Score:** `${r.risk_score}/100` (Grade `${r.risk_grade}`)\n")
     out.push_str("- **Findings Ingested:** `${r.total_findings}` across `${r.tools_seen.len()}` tool(s)\n")
     out.push_str("- **Correlated Chains:** `${r.correlations.len()}`\n\n")
     if r.correlations.len() > 0u64 {
-        out.push_str("| Rule | Severity | Title | Tools | Evidence |\n|---|---|---|---|---|\n")
+        out.push_str("| Rule | Severity | Confidence | Title | Tools | Entities | Evidence |\n|---|---|---|---|---|---|---|\n")
         for c in r.correlations {
             let ct = std.text.join(c.tools, ", ")
+            let cen = std.text.join(c.entities, ", ")
             let ce = std.text.join(c.evidence, "; ")
-            out.push_str("| `${c.rule_id}` | `${severity_str(c.severity)}` | ${c.title} | ${ct} | ${ce} |\n")
+            out.push_str("| `${c.rule_id}` | `${severity_str(c.severity)}` | `${c.confidence}` | ${c.title} | ${ct} | ${cen} | ${ce} |\n")
+        }
+    }
+    if r.timeline.len() > 0u64 {
+        out.push_str("\n## Timeline\n\n| Timestamp | Tool | Rule | Severity | Entity | Message |\n|---|---|---|---|---|---|\n")
+        for te in r.timeline {
+            out.push_str("| `${te.timestamp}` | `${te.tool}` | `${te.rule_id}` | `${severity_str(te.severity)}` | `${te.entity}` | ${te.message} |\n")
         }
     }
     std.text.from_utf8_lossy(out.view_of())
@@ -188,11 +234,12 @@ pub fn emit_markdown(r: HuntReport) -> str {
 
 pub fn emit_csv(r: HuntReport) -> str {
     let out = std.bytes.Bytes.with_capacity(1024u64)
-    out.push_str("rule_id,severity,title,tools,evidence\n")
+    out.push_str("rule_id,severity,confidence,title,tools,entities,evidence\n")
     for c in r.correlations {
         let ct = std.text.join(c.tools, ",")
+        let cen = std.text.join(c.entities, ",")
         let ce = std.text.join(c.evidence, "; ")
-        out.push_str("${csv_safe_cell(c.rule_id)},${csv_safe_cell(severity_str(c.severity))},${csv_safe_cell(c.title)},${csv_safe_cell(ct)},${csv_safe_cell(ce)}\n")
+        out.push_str("${csv_safe_cell(c.rule_id)},${csv_safe_cell(severity_str(c.severity))},${csv_safe_cell(c.confidence)},${csv_safe_cell(c.title)},${csv_safe_cell(ct)},${csv_safe_cell(cen)},${csv_safe_cell(ce)}\n")
     }
     std.text.from_utf8_lossy(out.view_of())
 }

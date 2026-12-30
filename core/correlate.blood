@@ -1,4 +1,4 @@
-// Pure-Blood kill-chain correlation engine & risk scorer (deps: [], caps: []).
+// Pure-Blood kill-chain correlation engine, entity scoping, timeline, & risk scorer (deps: [], caps: []).
 
 fn has_tag_prefix(f: HuntFinding, pfx: str) -> bool {
     let p = std.text.ascii_lower_str(pfx.trim().clone())
@@ -27,51 +27,41 @@ fn merge_str_lists(a: [str], b: [str], cap: u64) -> Vec<str> {
     m
 }
 
-pub fn correlate_findings(findings: Vec<HuntFinding>, warnings: Vec<str>) -> HuntReport {
-    let tools_seen: Vec<str> = []
+fn confidence_level(scope_mode: str, rule_id: str, tools_count: u64) -> str {
+    if rule_id == "HUNT-CORR-009" || tools_count >= 3u64 { "high" }
+    else if rule_id == "HUNT-CORR-006" || (scope_mode == "entity" && tools_count >= 2u64) { "high" }
+    else if tools_count >= 2u64 { "medium" }
+    else { "low" }
+}
+
+fn is_tool_excluded(tool: str, excluded_map: std.SecureMap<str, bool>) -> bool {
+    let k = std.text.ascii_lower_str(tool.trim().clone())
+    let hit_opt: Option<bool> = try { .Some(excluded_map.get(k)?) } catch { std.NotFound { .. } => .None }
+    match hit_opt { .Some(v) => v, .None => false }
+}
+
+fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<CorrelatedAlert>) {
     let key = derive_sip_key("blood-hunt-corr")
     let tech_tools: std.SecureMap<str, Vec<str>> = std.SecureMap.with_key(key)
     let tech_order: Vec<str> = []
 
-    let exec_ev: Vec<str> = []
-    let exec_tools: Vec<str> = []
-    let c2_ev: Vec<str> = []
-    let c2_tools: Vec<str> = []
-    let cred_ev: Vec<str> = []
-    let cred_tools: Vec<str> = []
-    let exfil_ev: Vec<str> = []
-    let exfil_tools: Vec<str> = []
-    let supply_ev: Vec<str> = []
-    let supply_tools: Vec<str> = []
-    let runtime_ev: Vec<str> = []
-    let runtime_tools: Vec<str> = []
-    let evade_ev: Vec<str> = []
-    let evade_tools: Vec<str> = []
-    let ransom_ev: Vec<str> = []
-    let ransom_tools: Vec<str> = []
-    let disc_ev: Vec<str> = []
-    let disc_tools: Vec<str> = []
-    let lat_ev: Vec<str> = []
-    let lat_tools: Vec<str> = []
-    let secret_ev: Vec<str> = []
-    let secret_tools: Vec<str> = []
-    let crypto_ev: Vec<str> = []
-    let crypto_tools: Vec<str> = []
-
-    let base_pts: u64 = 0u64
+    let exec_ev: Vec<str> = []; let exec_tools: Vec<str> = []; let exec_ents: Vec<str> = []
+    let c2_ev: Vec<str> = []; let c2_tools: Vec<str> = []; let c2_ents: Vec<str> = []
+    let cred_ev: Vec<str> = []; let cred_tools: Vec<str> = []; let cred_ents: Vec<str> = []
+    let exfil_ev: Vec<str> = []; let exfil_tools: Vec<str> = []; let exfil_ents: Vec<str> = []
+    let supply_ev: Vec<str> = []; let supply_tools: Vec<str> = []; let supply_ents: Vec<str> = []
+    let runtime_ev: Vec<str> = []; let runtime_tools: Vec<str> = []; let runtime_ents: Vec<str> = []
+    let evade_ev: Vec<str> = []; let evade_tools: Vec<str> = []; let evade_ents: Vec<str> = []
+    let ransom_ev: Vec<str> = []; let ransom_tools: Vec<str> = []; let ransom_ents: Vec<str> = []
+    let disc_ev: Vec<str> = []; let disc_tools: Vec<str> = []; let disc_ents: Vec<str> = []
+    let lat_ev: Vec<str> = []; let lat_tools: Vec<str> = []; let lat_ents: Vec<str> = []
+    let secret_ev: Vec<str> = []; let secret_tools: Vec<str> = []; let secret_ents: Vec<str> = []
+    let crypto_ev: Vec<str> = []; let crypto_tools: Vec<str> = []; let crypto_ents: Vec<str> = []
+    let payload_ev: Vec<str> = []; let payload_tools: Vec<str> = []; let payload_ents: Vec<str> = []
 
     for f in findings {
-        push_unique_str(mut tools_seen, f.tool)
-        base_pts += match f.severity {
-            .Critical => 12u64
-            .High => 7u64
-            .Medium => 3u64
-            .Low => 1u64
-            .Info => 0u64
-        }
         let lbl = "${f.tool}:${f.rule_id} (${f.artifact})"
 
-        // Technique corroboration index (attack.t*)
         for t in f.tags {
             let tl = std.text.ascii_lower_str(t)
             if tl.starts_with("attack.t") {
@@ -88,75 +78,89 @@ pub fn correlate_findings(findings: Vec<HuntFinding>, warnings: Vec<str>) -> Hun
         if has_tag_prefix(f, "attack.t1059") || has_tag_prefix(f, "attack.t1055") || f.rule_id == "BYARA-001" || f.rule_id == "BYARA-004" {
             if exec_ev.len() < 8u64 { push_unique_str(mut exec_ev, lbl) }
             push_unique_str(mut exec_tools, f.tool)
+            push_unique_str(mut exec_ents, f.entity)
         }
         if has_tag_prefix(f, "attack.t1071") || has_tag_prefix(f, "attack.t1090") || f.rule_id == "PCAP-SEC-004" || f.rule_id == "PCAP-SEC-001" || f.rule_id == "BYARA-012" {
             if c2_ev.len() < 8u64 { push_unique_str(mut c2_ev, lbl) }
             push_unique_str(mut c2_tools, f.tool)
+            push_unique_str(mut c2_ents, f.entity)
+        }
+        if f.tool == "blood-yara" || has_tag_prefix(f, "attack.t1027") || has_tag_prefix(f, "attack.t1055") || f.rule_id.starts_with("BYARA-") {
+            if payload_ev.len() < 8u64 { push_unique_str(mut payload_ev, lbl) }
+            push_unique_str(mut payload_tools, f.tool)
+            push_unique_str(mut payload_ents, f.entity)
         }
         if has_tag_prefix(f, "attack.t1003") || has_tag_prefix(f, "attack.t1558") || f.rule_id == "BYARA-005" || f.rule_id == "BYARA-017" {
             if cred_ev.len() < 8u64 { push_unique_str(mut cred_ev, lbl) }
             push_unique_str(mut cred_tools, f.tool)
+            push_unique_str(mut cred_ents, f.entity)
         }
         if has_tag_prefix(f, "attack.t1040") || has_tag_prefix(f, "attack.t1048") || f.rule_id == "PCAP-SEC-003" || f.rule_id == "PCAP-SEC-010" || f.rule_id == "PCAP-SEC-012" {
             if exfil_ev.len() < 8u64 { push_unique_str(mut exfil_ev, lbl) }
             push_unique_str(mut exfil_tools, f.tool)
+            push_unique_str(mut exfil_ents, f.entity)
         }
         if f.tool == "blood-sbom" && (has_tag_prefix(f, "ffi") || has_tag_prefix(f, "cwe-119") || has_tag_prefix(f, "cwe-354") || has_tag_prefix(f, "cwe-1104") || has_tag_prefix(f, "cwe-22")) {
             if supply_ev.len() < 8u64 { push_unique_str(mut supply_ev, lbl) }
             push_unique_str(mut supply_tools, f.tool)
+            push_unique_str(mut supply_ents, f.entity)
         }
         if f.tool != "blood-sbom" && severity_rank(f.severity) >= 2u8 {
             if runtime_ev.len() < 8u64 { push_unique_str(mut runtime_ev, lbl) }
             push_unique_str(mut runtime_tools, f.tool)
+            push_unique_str(mut runtime_ents, f.entity)
         }
         if f.rule_id.starts_with("EVTX-TAMPER") || has_tag_prefix(f, "attack.t1070") || has_tag_prefix(f, "attack.t1562") || f.rule_id == "BYARA-022" {
             if evade_ev.len() < 8u64 { push_unique_str(mut evade_ev, lbl) }
             push_unique_str(mut evade_tools, f.tool)
+            push_unique_str(mut evade_ents, f.entity)
         }
         if has_tag_prefix(f, "attack.t1486") || has_tag_prefix(f, "attack.t1490") || f.rule_id == "BYARA-007" {
             if ransom_ev.len() < 8u64 { push_unique_str(mut ransom_ev, lbl) }
             push_unique_str(mut ransom_tools, f.tool)
+            push_unique_str(mut ransom_ents, f.entity)
         }
         if has_tag_prefix(f, "attack.t1046") || has_tag_prefix(f, "attack.t1557") || f.rule_id == "PCAP-SEC-005" || f.rule_id == "PCAP-SEC-009" {
             if disc_ev.len() < 8u64 { push_unique_str(mut disc_ev, lbl) }
             push_unique_str(mut disc_tools, f.tool)
+            push_unique_str(mut disc_ents, f.entity)
         }
         if has_tag_prefix(f, "attack.t1210") || has_tag_prefix(f, "attack.t1021") || has_tag_prefix(f, "attack.lateral-movement") || f.rule_id == "PCAP-SEC-011" {
             if lat_ev.len() < 8u64 { push_unique_str(mut lat_ev, lbl) }
             push_unique_str(mut lat_tools, f.tool)
+            push_unique_str(mut lat_ents, f.entity)
         }
         if has_tag_prefix(f, "secret") || has_tag_prefix(f, "cleartext") || has_tag_prefix(f, "attack.t1552") {
             if secret_ev.len() < 8u64 { push_unique_str(mut secret_ev, lbl) }
             push_unique_str(mut secret_tools, f.tool)
+            push_unique_str(mut secret_ents, f.entity)
         }
         if has_tag_prefix(f, "cwe-327") || has_tag_prefix(f, "cwe-295") || f.rule_id == "PCAP-SEC-006" || f.rule_id == "PCAP-SEC-011" || f.rule_id == "PCAP-SEC-012" {
             if crypto_ev.len() < 8u64 { push_unique_str(mut crypto_ev, lbl) }
             push_unique_str(mut crypto_tools, f.tool)
+            push_unique_str(mut crypto_ents, f.entity)
         }
     }
 
-    let corrs: Vec<CorrelatedAlert> = []
-
     if exec_ev.len() > 0u64 && c2_ev.len() > 0u64 {
-        let d = find_corr_rule("HUNT-CORR-001")
-        match d { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: merge_str_lists(exec_tools.view_of(), c2_tools.view_of(), 16u64), evidence: merge_str_lists(exec_ev.view_of(), c2_ev.view_of(), 12u64), rationale: rd.description, remediation: rd.remediation }), .None => {} }
+        match find_corr_rule("HUNT-CORR-001") { .Some(rd) => { let ts = merge_str_lists(exec_tools.view_of(), c2_tools.view_of(), 16u64); let es = merge_str_lists(exec_ents.view_of(), c2_ents.view_of(), 16u64); corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-001", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: merge_str_lists(exec_ev.view_of(), c2_ev.view_of(), 12u64), rationale: rd.description, remediation: rd.remediation }) }, .None => {} }
     }
     if cred_ev.len() > 0u64 && exfil_ev.len() > 0u64 {
-        match find_corr_rule("HUNT-CORR-002") { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: merge_str_lists(cred_tools.view_of(), exfil_tools.view_of(), 16u64), evidence: merge_str_lists(cred_ev.view_of(), exfil_ev.view_of(), 12u64), rationale: rd.description, remediation: rd.remediation }), .None => {} }
+        match find_corr_rule("HUNT-CORR-002") { .Some(rd) => { let ts = merge_str_lists(cred_tools.view_of(), exfil_tools.view_of(), 16u64); let es = merge_str_lists(cred_ents.view_of(), exfil_ents.view_of(), 16u64); corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-002", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: merge_str_lists(cred_ev.view_of(), exfil_ev.view_of(), 12u64), rationale: rd.description, remediation: rd.remediation }) }, .None => {} }
     }
     if supply_ev.len() > 0u64 && runtime_ev.len() > 0u64 {
-        match find_corr_rule("HUNT-CORR-003") { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: merge_str_lists(supply_tools.view_of(), runtime_tools.view_of(), 16u64), evidence: merge_str_lists(supply_ev.view_of(), runtime_ev.view_of(), 12u64), rationale: rd.description, remediation: rd.remediation }), .None => {} }
+        match find_corr_rule("HUNT-CORR-003") { .Some(rd) => { let ts = merge_str_lists(supply_tools.view_of(), runtime_tools.view_of(), 16u64); let es = merge_str_lists(supply_ents.view_of(), runtime_ents.view_of(), 16u64); corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-003", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: merge_str_lists(supply_ev.view_of(), runtime_ev.view_of(), 12u64), rationale: rd.description, remediation: rd.remediation }) }, .None => {} }
     }
     if evade_ev.len() > 0u64 && ransom_ev.len() > 0u64 {
-        match find_corr_rule("HUNT-CORR-004") { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: merge_str_lists(evade_tools.view_of(), ransom_tools.view_of(), 16u64), evidence: merge_str_lists(evade_ev.view_of(), ransom_ev.view_of(), 12u64), rationale: rd.description, remediation: rd.remediation }), .None => {} }
+        match find_corr_rule("HUNT-CORR-004") { .Some(rd) => { let ts = merge_str_lists(evade_tools.view_of(), ransom_tools.view_of(), 16u64); let es = merge_str_lists(evade_ents.view_of(), ransom_ents.view_of(), 16u64); corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-004", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: merge_str_lists(evade_ev.view_of(), ransom_ev.view_of(), 12u64), rationale: rd.description, remediation: rd.remediation }) }, .None => {} }
     }
     if disc_ev.len() > 0u64 && lat_ev.len() > 0u64 {
-        match find_corr_rule("HUNT-CORR-005") { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: merge_str_lists(disc_tools.view_of(), lat_tools.view_of(), 16u64), evidence: merge_str_lists(disc_ev.view_of(), lat_ev.view_of(), 12u64), rationale: rd.description, remediation: rd.remediation }), .None => {} }
+        match find_corr_rule("HUNT-CORR-005") { .Some(rd) => { let ts = merge_str_lists(disc_tools.view_of(), lat_tools.view_of(), 16u64); let es = merge_str_lists(disc_ents.view_of(), lat_ents.view_of(), 16u64); corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-005", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: merge_str_lists(disc_ev.view_of(), lat_ev.view_of(), 12u64), rationale: rd.description, remediation: rd.remediation }) }, .None => {} }
     }
 
-    // HUNT-CORR-006: any ATT&CK technique seen by >= 2 independent tools
     let shared_techs: Vec<str> = []
     let shared_tools: Vec<str> = []
+    let shared_ents: Vec<str> = []
     for tech in tech_order {
         let ts = try { tech_tools.get(tech.clone())? } catch { std.NotFound { .. } => [] }
         if ts.len() >= 2u64 {
@@ -165,17 +169,116 @@ pub fn correlate_findings(findings: Vec<HuntFinding>, warnings: Vec<str>) -> Hun
         }
     }
     if shared_techs.len() > 0u64 {
+        for f in findings {
+            for t in f.tags {
+                let tl = std.text.ascii_lower_str(t)
+                let matched = for st in shared_techs { if st == tl { break true } } else { false }
+                if matched && shared_ents.len() < 16u64 { push_unique_str(mut shared_ents, f.entity) }
+            }
+        }
         match find_corr_rule("HUNT-CORR-006") {
-            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: shared_tools, evidence: shared_techs, rationale: rd.description, remediation: rd.remediation })
+            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-006", shared_tools.len()), tags: rd.tags, tools: shared_tools, entities: shared_ents, evidence: shared_techs, rationale: rd.description, remediation: rd.remediation })
             .None => {}
         }
     }
 
     if secret_ev.len() >= 2u64 {
-        match find_corr_rule("HUNT-CORR-007") { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: secret_tools, evidence: secret_ev, rationale: rd.description, remediation: rd.remediation }), .None => {} }
+        match find_corr_rule("HUNT-CORR-007") { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-007", secret_tools.len()), tags: rd.tags, tools: secret_tools, entities: secret_ents, evidence: secret_ev, rationale: rd.description, remediation: rd.remediation }), .None => {} }
     }
     if crypto_ev.len() >= 2u64 {
-        match find_corr_rule("HUNT-CORR-008") { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: crypto_tools, evidence: crypto_ev, rationale: rd.description, remediation: rd.remediation }), .None => {} }
+        match find_corr_rule("HUNT-CORR-008") { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-008", crypto_tools.len()), tags: rd.tags, tools: crypto_tools, entities: crypto_ents, evidence: crypto_ev, rationale: rd.description, remediation: rd.remediation }), .None => {} }
+    }
+    if exec_ev.len() > 0u64 && payload_ev.len() > 0u64 && c2_ev.len() > 0u64 {
+        let triad_tools = merge_str_lists(merge_str_lists(exec_tools.view_of(), payload_tools.view_of(), 16u64).view_of(), c2_tools.view_of(), 16u64)
+        if triad_tools.len() >= 3u64 {
+            let triad_ents = merge_str_lists(merge_str_lists(exec_ents.view_of(), payload_ents.view_of(), 16u64).view_of(), c2_ents.view_of(), 16u64)
+            let triad_ev = merge_str_lists(merge_str_lists(exec_ev.view_of(), payload_ev.view_of(), 12u64).view_of(), c2_ev.view_of(), 12u64)
+            match find_corr_rule("HUNT-CORR-009") {
+                .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: "high", tags: rd.tags, tools: triad_tools, entities: triad_ents, evidence: triad_ev, rationale: rd.description, remediation: rd.remediation })
+                .None => {}
+            }
+        }
+    }
+}
+
+fn build_sorted_timeline(findings: [HuntFinding]) -> Vec<TimelineEvent> {
+    let out: Vec<TimelineEvent> = []
+    for f in findings {
+        if f.timestamp.len() == 0u64 { continue }
+        if out.len() >= MAX_TIMELINE_EVENTS { break }
+        let ev = TimelineEvent {
+            timestamp: f.timestamp.clone()
+            tool: f.tool.clone()
+            rule_id: f.rule_id.clone()
+            severity: f.severity
+            entity: f.entity.clone()
+            message: f.message.clone()
+        }
+        // Bounded insertion sort on ISO-8601 timestamps (<= 256 events)
+        out.push(ev)
+        let i = out.len() - 1u64
+        loop {
+            if i == 0u64 { break }
+            if out[i].timestamp < out[i - 1u64].timestamp {
+                let tmp = out[i - 1u64].clone()
+                out[i - 1u64] = out[i].clone()
+                out[i] = tmp
+                i -= 1u64
+                continue
+            }
+            break
+        }
+    }
+    out
+}
+
+pub fn correlate_findings_scoped(findings: Vec<HuntFinding>, warnings: Vec<str>, scope_in: str, excluded_tools: [str]) -> HuntReport {
+    let scope_mode = if std.text.ascii_lower_str(scope_in.trim().clone()) == "entity" { "entity" } else { "global" }
+    let excl_map: std.SecureMap<str, bool> = std.SecureMap.with_key(derive_sip_key("blood-hunt-excl"))
+    let excl_clean: Vec<str> = []
+    for et in excluded_tools {
+        let low = std.text.ascii_lower_str(et.trim().clone())
+        if low.len() > 0u64 {
+            let _ = excl_map.insert(low.clone(), true)
+            push_unique_str(mut excl_clean, low)
+        }
+    }
+
+    let kept: Vec<HuntFinding> = []
+    let tools_seen: Vec<str> = []
+    let base_pts: u64 = 0u64
+    for f in findings {
+        if is_tool_excluded(f.tool, excl_map) { continue }
+        push_unique_str(mut tools_seen, f.tool)
+        base_pts += match f.severity {
+            .Critical => 12u64
+            .High => 7u64
+            .Medium => 3u64
+            .Low => 1u64
+            .Info => 0u64
+        }
+        kept.push(f.clone())
+    }
+
+    let corrs: Vec<CorrelatedAlert> = []
+    if scope_mode == "entity" {
+        let by_ent: std.SecureMap<str, Vec<HuntFinding>> = std.SecureMap.with_key(derive_sip_key("blood-hunt-ent"))
+        let ent_order: Vec<str> = []
+        for f in kept {
+            let ek = if f.entity.len() > 0u64 { f.entity.clone() } else { "unknown" }
+            let bucket = try { by_ent.get(ek.clone())? } catch { std.NotFound { .. } => [] }
+            if bucket.len() == 0u64 { ent_order.push(ek.clone()) }
+            bucket.push(f.clone())
+            let _ = by_ent.insert(ek, bucket)
+        }
+        for ek in ent_order {
+            let bucket = try { by_ent.get(ek.clone())? } catch { std.NotFound { .. } => [] }
+            if bucket.len() > 0u64 {
+                evaluate_bucket(bucket.view_of(), scope_mode, mut corrs)
+            }
+        }
+    } else {
+        evaluate_bucket(kept.view_of(), scope_mode, mut corrs)
     }
 
     let corr_pts: u64 = 0u64
@@ -191,12 +294,19 @@ pub fn correlate_findings(findings: Vec<HuntFinding>, warnings: Vec<str>) -> Hun
     let final_score = if raw_score > 100u64 { 100u64 } else { raw_score }
 
     HuntReport {
+        scope: scope_mode
         risk_score: final_score
         risk_grade: compute_grade(final_score)
-        total_findings: findings.len()
+        total_findings: kept.len()
         tools_seen: tools_seen
-        findings: findings.clone()
+        excluded_tools: excl_clean
+        findings: kept.clone()
         correlations: corrs
+        timeline: build_sorted_timeline(kept.view_of())
         warnings: warnings.clone()
     }
+}
+
+pub fn correlate_findings(findings: Vec<HuntFinding>, warnings: Vec<str>) -> HuntReport {
+    correlate_findings_scoped(findings, warnings, "global", [])
 }

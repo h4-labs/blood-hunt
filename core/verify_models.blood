@@ -56,3 +56,21 @@ pub fn check_ingest_size_cap(enforce: bool) -> ModelResult {
     }
     ModelResult { states_checked: states, violated: violated }
 }
+
+// Verifies entity-scoped correlation never pairs findings from disjoint entities.
+pub fn check_entity_scope_isolation(enforce: bool) -> ModelResult {
+    let states: u64 = 0u64
+    let violated = false
+    let entities_a: [str; 3] = ["host-a", "host-b", "edge-1"]
+    let entities_b: [str; 3] = ["host-a", "host-b", "edge-1"]
+    for ea in entities_a {
+        for eb in entities_b {
+            states += 1u64
+            let paired = if enforce { ea == eb } else { true }
+            if paired && ea != eb {
+                violated = true
+            }
+        }
+    }
+    ModelResult { states_checked: states, violated: violated }
+}

@@ -10,7 +10,7 @@ fn usage() needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("blood-hunt ${VERSION} - Zero-authority cross-tool DFIR/AppSec correlator (SARIF/JSON)")
     std.sys.Stdio.eprintln("")
     std.sys.Stdio.eprintln("Usage:")
-    std.sys.Stdio.eprintln("  blood-hunt correlate <FILE1> [FILE2 ...] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json|sarif|md|mermaid|csv]")
+    std.sys.Stdio.eprintln("  blood-hunt correlate <FILE1> [FILE2 ...] [--scope global|entity] [--exclude-tool TOOL] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json|sarif|md|mermaid|csv]")
     std.sys.Stdio.eprintln("  blood-hunt rules [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt tags [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt explain <RULE_ID>")
@@ -56,10 +56,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let m2 = check_corr_dedup_model(false)
         let r3 = check_ingest_size_cap(true)
         let m3 = check_ingest_size_cap(false)
-        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated
+        let r4 = check_entity_scope_isolation(true)
+        let m4 = check_entity_scope_isolation(false)
+        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated && !r4.violated && m4.violated
         let _ = try { write_stdout_str("risk_score_bounds: ok=${!r1.violated} states=${r1.states_checked} mutant_caught=${m1.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("corr_dedup: ok=${!r2.violated} states=${r2.states_checked} mutant_caught=${m2.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("ingest_size_cap: ok=${!r3.violated} states=${r3.states_checked} mutant_caught=${m3.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        let _ = try { write_stdout_str("entity_scope_isolation: ok=${!r4.violated} states=${r4.states_checked} mutant_caught=${m4.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         return if ok { 0u8 } else { 1u8 }
     }
     if cmd == "rules" {
@@ -98,6 +101,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
 
     let files: Vec<str> = []
     let fmt = "summary"
+    let scope = "global"
+    let excluded_tools: Vec<str> = []
     let tag_filter = ""
     let min_sev: u8 = 0u8
     let has_fail_on = false
@@ -107,6 +112,19 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         if idx >= args.len() { break }
         let a = args[idx].clone()
         if (a == "--format" || a == "-f") && idx + 1u64 < args.len() { fmt = args[idx + 1u64].clone(); idx += 2u64 }
+        else if a == "--scope" && idx + 1u64 < args.len() {
+            let sc = std.text.ascii_lower_str(args[idx + 1u64].trim().clone())
+            if sc != "global" && sc != "entity" {
+                std.sys.Stdio.eprintln("blood-hunt: invalid --scope '$sc' (expected global|entity)")
+                return 2u8
+            }
+            scope = sc
+            idx += 2u64
+        }
+        else if a == "--exclude-tool" && idx + 1u64 < args.len() {
+            excluded_tools.push(std.text.ascii_lower_str(args[idx + 1u64].trim().clone()))
+            idx += 2u64
+        }
         else if a == "--tag" && idx + 1u64 < args.len() { tag_filter = std.text.ascii_lower_str(args[idx + 1u64].trim().clone()); idx += 2u64 }
         else if a == "--min-severity" && idx + 1u64 < args.len() { min_sev = severity_rank(parse_severity(args[idx + 1u64])); idx += 2u64 }
         else if a == "--fail-on" && idx + 1u64 < args.len() { has_fail_on = true; fail_sev = severity_rank(parse_severity(args[idx + 1u64])); idx += 2u64 }
@@ -126,7 +144,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         } }
         ingest_artifact_json(raw.view_of(), fp, mut findings, mut warnings)
     }
-    let rep = correlate_findings(findings, warnings)
+    let rep = correlate_findings_scoped(findings, warnings, scope, excluded_tools.view_of())
     if tag_filter.len() > 0u64 || min_sev > 0u8 {
         rep.correlations = filter_correlations(rep.correlations.view_of(), tag_filter, min_sev)
     }

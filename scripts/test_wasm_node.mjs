@@ -6,7 +6,7 @@ const bytes = fs.readFileSync(wasmPath);
 const mod = await WebAssembly.compile(bytes);
 const imports = WebAssembly.Module.imports(mod);
 assert.equal(imports.length, 0, `expected 0 imports, got ${JSON.stringify(imports)}`);
-console.log(`PASS [1/4]: 0 host imports (${bytes.length} bytes)`);
+console.log(`PASS [1/5]: 0 host imports (${bytes.length} bytes)`);
 
 async function runCall(inputBytes, fmt) {
   const inst = await WebAssembly.instantiate(mod, {});
@@ -34,21 +34,31 @@ async function runCall(inputBytes, fmt) {
 }
 
 const rules = JSON.parse(await runCall(new Uint8Array(0), "rules"));
-assert.equal(rules.rules.length, 8);
+assert.equal(rules.rules.length, 9);
 const tags = JSON.parse(await runCall(new Uint8Array(0), "tags"));
-assert.ok(tags.tags.length >= 8);
-console.log(`PASS [2/4]: rules JSON (8 HUNT-CORR rules, ${tags.tags.length} tags)`);
+assert.ok(tags.tags.length >= 9);
+console.log(`PASS [2/5]: rules JSON (9 HUNT-CORR rules, ${tags.tags.length} tags)`);
 
 const bundle = [
-  JSON.stringify({ schema: "blood-yara-report/v1", source: "drop.exe", matches: [{ rule_id: "BYARA-001", rule_name: "Inject", severity: "critical", tags: ["attack.t1055"] }] }),
-  JSON.stringify({ schema: "blood-pcap-report/v1", source: "tap.pcap", alerts: [{ rule_id: "PCAP-SEC-004", severity: "medium", timestamp: "2026-12-30T01:00:00Z", message: "beacon" }] }),
+  JSON.stringify({ schema: "blood-yara-report/v1", source: "host-a.bin", matches: [{ rule_id: "BYARA-001", rule_name: "Inject", severity: "critical", tags: ["attack.t1055"] }] }),
+  JSON.stringify({ schema: "blood-pcap-report/v1", source: "host-b.pcap", alerts: [{ rule_id: "PCAP-SEC-004", severity: "medium", timestamp: "2026-12-30T01:00:00Z", message: "beacon" }] }),
+  JSON.stringify({ schema: "blood-evtx-report/v1", source: "host-a.evtx", sigma_matches: [{ rule_id: "SIG-001", level: "high", computer: "HOST-A", timestamp: "2026-12-30T00:59:00Z", title: "PS", tags: ["attack.t1059.001"] }] }),
 ].join("\x1e");
-const rep = JSON.parse(await runCall(new TextEncoder().encode(bundle), "json"));
-assert.equal(rep.schema, "blood-hunt-report/v1");
-assert.ok(rep.correlations.some((c) => c.rule_id === "HUNT-CORR-001"));
-console.log(`PASS [3/4]: cross-tool correlation inside 0-import wasm32 (score=${rep.risk_score}, grade=${rep.risk_grade}, corr=${rep.correlations.length})`);
+const repGlobal = JSON.parse(await runCall(new TextEncoder().encode(bundle), "json"));
+assert.equal(repGlobal.schema, "blood-hunt-report/v1");
+assert.equal(repGlobal.version, "0.2.0");
+assert.ok(repGlobal.correlations.some((c) => c.rule_id === "HUNT-CORR-001"));
+assert.ok(repGlobal.correlations.some((c) => c.rule_id === "HUNT-CORR-009"));
+assert.equal(repGlobal.timeline.length, 2);
+assert.equal(repGlobal.timeline[0].timestamp, "2026-12-30T00:59:00Z");
+console.log(`PASS [3/5]: global 3-tool triad correlation + timeline (score=${repGlobal.risk_score}, grade=${repGlobal.risk_grade}, corr=${repGlobal.correlations.length})`);
+
+const repEntity = JSON.parse(await runCall(new TextEncoder().encode(bundle), "json-entity"));
+assert.equal(repEntity.scope, "entity");
+assert.ok(!repEntity.correlations.some((c) => c.rule_id === "HUNT-CORR-001"), "disjoint hosts must not fire HUNT-CORR-001 under entity scope");
+console.log("PASS [4/5]: entity-scoped isolation verified inside 0-import wasm32");
 
 const mmd = await runCall(new TextEncoder().encode(bundle), "mermaid");
 assert.ok(mmd.startsWith("flowchart LR"));
-console.log("PASS [4/4]: Mermaid kill-chain diagram emitted");
+console.log("PASS [5/5]: Mermaid kill-chain diagram emitted");
 console.log("ALL WASM32 NODE RUNTIME TESTS PASSED");

@@ -20,6 +20,36 @@ pub fn j_next_elem(mut c: std.json.Cursor) -> Option<std.json.Cursor> {
     try { c.next_elem()? } catch { std.json.Bad { .. } => .None }
 }
 
+pub fn normalize_entity(raw: str) -> str {
+    let trimmed = raw.trim()
+    if trimmed.len() == 0u64 { return "unknown" }
+    let bs = std.bytes.of_str(trimmed)
+    let start: u64 = 0u64
+    for i in 0u64..bs.len() {
+        let ch = bs[i]
+        if ch == 47u8 || ch == 92u8 { // '/' or '\\'
+            start = i + 1u64
+        }
+    }
+    let tail = if start < bs.len() {
+        std.text.from_utf8_lossy(bs[start..bs.len()])
+    } else {
+        trimmed.clone()
+    }
+    let low = std.text.ascii_lower_str(tail)
+    let out = low
+    if out.ends_with(".evtx.json") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 10u64)]) }
+    else if out.ends_with(".pcap.json") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 10u64)]) }
+    else if out.ends_with(".sarif.json") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 11u64)]) }
+    else if out.ends_with(".sarif") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 6u64)]) }
+    else if out.ends_with(".json") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 5u64)]) }
+    if out.ends_with(".evtx") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 5u64)]) }
+    else if out.ends_with(".pcapng") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 7u64)]) }
+    else if out.ends_with(".pcap") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 5u64)]) }
+    else if out.ends_with(".bin") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 4u64)]) }
+    if out.len() == 0u64 { "unknown" } else { out }
+}
+
 fn j_tags(props_opt: Option<std.json.Cursor>) -> Vec<str> {
     let out: Vec<str> = []
     let props = match props_opt { .Some(p) => p, .None => return out }
@@ -138,18 +168,32 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                                 }
                                 .None => {}
                             }
-                            let tags = j_tags(j_opt(res, "properties"))
+                            let props_opt = j_opt(res, "properties")
+                            let prop_entity = match props_opt {
+                                .Some(pc) => {
+                                    let h = j_str(pc, "host")
+                                    if h.len() > 0u64 { h } else { j_str(pc, "entity") }
+                                }
+                                .None => ""
+                            }
+                            let prop_ts = match props_opt {
+                                .Some(pc) => j_str(pc, "timestamp")
+                                .None => ""
+                            }
+                            let tags = j_tags(props_opt)
                             if tags.len() == 0u64 && rid.len() > 0u64 {
                                 let fallback = try { rule_tag_map.get(rid.clone())? } catch { std.NotFound { .. } => [] }
                                 tags = fallback
                             }
+                            let ent_raw = if prop_entity.len() > 0u64 { prop_entity } else { loc_uri.clone() }
                             out.push(HuntFinding {
                                 tool: tool_name.clone()
                                 source_file: source_name.clone()
                                 rule_id: rid
                                 severity: parse_severity(lvl)
                                 artifact: loc_uri
-                                timestamp: ""
+                                entity: normalize_entity(ent_raw)
+                                timestamp: prop_ts
                                 message: msg
                                 tags: tags
                             })
@@ -170,6 +214,8 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
     // 2. blood-sbom-snapshot/v1
     if schema == "blood-sbom-snapshot/v1" {
         let art = j_str(root, "root_name")
+        let art_val = if art.len() > 0u64 { art } else { source_name.clone() }
+        let art_ent = normalize_entity(art_val)
         match j_opt(root, "findings") {
             .Some(fc) => {
                 let fcur = fc
@@ -189,7 +235,8 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                         source_file: source_name.clone()
                         rule_id: rid
                         severity: parse_severity(j_str(f, "severity"))
-                        artifact: if art.len() > 0u64 { art.clone() } else { source_name.clone() }
+                        artifact: art_val.clone()
+                        entity: art_ent.clone()
                         timestamp: ""
                         message: j_str(f, "message")
                         tags: tgs
@@ -205,6 +252,8 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
     // 3. blood-pcap-report/v1
     if schema == "blood-pcap-report/v1" {
         let src = j_str(root, "source")
+        let src_val = if src.len() > 0u64 { src } else { source_name.clone() }
+        let src_ent = normalize_entity(src_val)
         match j_opt(root, "alerts") {
             .Some(ac) => {
                 let acur = ac
@@ -212,6 +261,8 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                     if ai >= MAX_FINDINGS || out.len() >= MAX_FINDINGS { break }
                     let a = match j_next_elem(mut acur) { .Some(x) => x, .None => break }
                     let rid = j_str(a, "rule_id")
+                    let host_hint = j_str(a, "src_ip")
+                    let ent = if host_hint.len() > 0u64 { normalize_entity(host_hint) } else { src_ent.clone() }
                     let tgs: Vec<str> = ["network"]
                     if rid == "PCAP-SEC-001" { tgs.push("attack.t1071.004"); tgs.push("attack.exfiltration") }
                     else if rid == "PCAP-SEC-003" { tgs.push("attack.t1040"); tgs.push("cleartext"); tgs.push("secret") }
@@ -228,7 +279,8 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                         source_file: source_name.clone()
                         rule_id: rid
                         severity: parse_severity(j_str(a, "severity"))
-                        artifact: if src.len() > 0u64 { src.clone() } else { source_name.clone() }
+                        artifact: src_val.clone()
+                        entity: ent
                         timestamp: j_str(a, "timestamp")
                         message: j_str(a, "message")
                         tags: tgs
@@ -244,6 +296,8 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
     // 4. blood-yara-report/v1
     if schema == "blood-yara-report/v1" {
         let src = j_str(root, "source")
+        let src_val = if src.len() > 0u64 { src } else { source_name.clone() }
+        let src_ent = normalize_entity(src_val)
         match j_opt(root, "matches") {
             .Some(mc) => {
                 let mcur = mc
@@ -257,7 +311,8 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                         source_file: source_name.clone()
                         rule_id: rid
                         severity: parse_severity(j_str(m, "severity"))
-                        artifact: if src.len() > 0u64 { src.clone() } else { source_name.clone() }
+                        artifact: src_val.clone()
+                        entity: src_ent.clone()
                         timestamp: ""
                         message: rname
                         tags: j_str_array(m, "tags")
@@ -273,18 +328,23 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
     // 5. blood-evtx-report/v1 (alerts + tamper)
     if schema == "blood-evtx-report/v1" || j_opt(root, "sigma_matches").is_some() {
         let src = j_str(root, "source")
+        let src_val = if src.len() > 0u64 { src } else { source_name.clone() }
+        let src_ent = normalize_entity(src_val)
         match j_opt(root, "sigma_matches") {
             .Some(sc) => {
                 let scur = sc
                 loop (si: u64 = 0u64) {
                     if si >= MAX_FINDINGS || out.len() >= MAX_FINDINGS { break }
                     let s = match j_next_elem(mut scur) { .Some(x) => x, .None => break }
+                    let comp = j_str(s, "computer")
+                    let ent = if comp.len() > 0u64 { normalize_entity(comp) } else { src_ent.clone() }
                     out.push(HuntFinding {
                         tool: "blood-evtx"
                         source_file: source_name.clone()
                         rule_id: j_str(s, "rule_id")
                         severity: parse_severity(j_str(s, "level"))
-                        artifact: if src.len() > 0u64 { src.clone() } else { source_name.clone() }
+                        artifact: src_val.clone()
+                        entity: ent
                         timestamp: j_str(s, "timestamp")
                         message: j_str(s, "title")
                         tags: j_str_array(s, "tags")
@@ -305,7 +365,8 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                         source_file: source_name.clone()
                         rule_id: j_str(t, "rule_id")
                         severity: parse_severity(j_str(t, "severity"))
-                        artifact: if src.len() > 0u64 { src.clone() } else { source_name.clone() }
+                        artifact: src_val.clone()
+                        entity: src_ent.clone()
                         timestamp: ""
                         message: j_str(t, "message")
                         tags: ["attack.defense-evasion", "attack.t1070"]

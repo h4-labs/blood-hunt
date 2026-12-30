@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:;">
-<title>blood-hunt v0.1.1 — Offline Cross-Tool DFIR Correlator</title>
+<title>blood-hunt v0.2.0 — Offline Cross-Tool DFIR Correlator</title>
 <style>
   :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --ok:#3fb950; --blue:#58a6ff; }
   * { box-sizing:border-box; }
@@ -22,8 +22,8 @@
   .kpi { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
   .kpi .lbl { color:var(--dim); font-size:11px; }
   .kpi .val { font-size:20px; font-weight:700; margin-top:2px; }
-  .toolbar, .pills { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
-  button.btn, button.pill { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 11px; font:inherit; cursor:pointer; font-size:12px; }
+  .toolbar, .pills { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; align-items:center; }
+  button.btn, button.pill, select.sel { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 11px; font:inherit; cursor:pointer; font-size:12px; }
   button.pill { border-radius:999px; padding:3px 9px; font-size:11px; }
   button.pill.active { border-color:var(--blue); color:var(--blue); background:#1f2937; }
   .sev { padding:1px 6px; border-radius:4px; font-size:11px; font-weight:700; text-transform:uppercase; }
@@ -36,12 +36,13 @@
   th { color:var(--dim); background:#1c2128; }
   pre.out { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; max-height:460px; white-space:pre-wrap; font-size:12px; }
   .hidden { display:none !important; }
+  h3 { margin:18px 0 6px; font-size:13px; color:var(--dim); }
   footer { color:var(--dim); font-size:11px; margin-top:26px; border-top:1px solid var(--line); padding-top:10px; }
 </style>
 </head>
 <body>
 <header>
-  <div class="brand">blood-hunt <span class="badge">v0.1.1</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
+  <div class="brand">blood-hunt <span class="badge">v0.2.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
   <div><span class="badge">0 WASM imports</span> <span class="badge">caps: [] core</span> <span class="badge">100% offline</span></div>
 </header>
 <main>
@@ -50,10 +51,21 @@
     <div><strong>Drop multiple SARIF 2.1.0 / JSON reports</strong> (<code>blood-sbom</code>, <code>blood-evtx</code>, <code>blood-pcap</code>, <code>blood-yara</code>)</div>
     <div class="status" id="status">Zero bytes leave your browser. Correlates kill chains locally with freestanding <code>blood-hunt.wasm</code>.</div>
   </label>
+  <div class="toolbar">
+    <label for="scopeSel" style="color:var(--dim);font-size:12px">Correlation scope:</label>
+    <select class="sel" id="scopeSel">
+      <option value="global">Global (cross-artifact)</option>
+      <option value="entity">Entity-Scoped (same host/artifact)</option>
+    </select>
+  </div>
   <div class="kpis hidden" id="kpis"></div>
   <div id="results" class="hidden">
     <div class="pills" id="tagPills"></div>
-    <table><thead><tr><th>Sev</th><th>Rule</th><th>Title</th><th>Tools</th><th>Tags</th><th>Evidence</th></tr></thead><tbody id="corrBody"></tbody></table>
+    <table><thead><tr><th>Sev</th><th>Conf</th><th>Rule</th><th>Title</th><th>Tools</th><th>Entities</th><th>Tags</th><th>Evidence</th></tr></thead><tbody id="corrBody"></tbody></table>
+    <div id="timelineWrap" class="hidden">
+      <h3>Chronological Timeline (ISO-8601)</h3>
+      <table><thead><tr><th>Timestamp</th><th>Tool</th><th>Rule</th><th>Sev</th><th>Entity</th><th>Message</th></tr></thead><tbody id="tlBody"></tbody></table>
+    </div>
     <div class="toolbar" style="margin-top:16px">
       <button class="btn" data-fmt="mermaid">Mermaid Kill-Chain</button>
       <button class="btn" data-fmt="sarif">SARIF 2.1.0</button>
@@ -68,9 +80,10 @@
 <script>
 (() => {
   "use strict";
-  let wasmModule = null, lastBundle = null, activeTag = "";
+  let wasmModule = null, lastBundle = null, activeTag = "", lastCount = 0;
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+  const scopedFmt = base => $("scopeSel").value === "entity" ? `${base}-entity` : base;
 
   async function initWasm() {
     const resp = await fetch("./blood-hunt.wasm");
@@ -106,13 +119,13 @@
 
   function render(rep) {
     $("kpis").classList.remove("hidden"); $("results").classList.remove("hidden");
-    $("kpis").innerHTML = [["Risk Score", `${rep.risk_score}/100`], ["Grade", rep.risk_grade], ["Findings", rep.total_findings], ["Tools", rep.tools.length], ["Correlations", rep.correlations.length]]
+    $("kpis").innerHTML = [["Scope", rep.scope], ["Risk Score", `${rep.risk_score}/100`], ["Grade", rep.risk_grade], ["Findings", rep.total_findings], ["Tools", rep.tools.length], ["Correlations", rep.correlations.length]]
       .map(([l,v]) => `<div class="kpi"><div class="lbl">${esc(l)}</div><div class="val">${esc(v)}</div></div>`).join("");
     const tags = [...new Set(rep.correlations.flatMap(c => c.tags || []))].sort();
     activeTag = "";
     const draw = () => {
       const rows = rep.correlations.filter(c => !activeTag || (c.tags||[]).includes(activeTag));
-      $("corrBody").innerHTML = rows.map(c => `<tr><td><span class="sev ${esc(c.severity)}">${esc(c.severity)}</span></td><td>${esc(c.rule_id)}</td><td>${esc(c.title)}</td><td>${esc((c.tools||[]).join(", "))}</td><td>${(c.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join("")}</td><td>${(c.evidence||[]).map(e=>`<div>${esc(e)}</div>`).join("")}</td></tr>`).join("") || `<tr><td colspan="6" style="color:var(--dim)">No correlated kill chains triggered.</td></tr>`;
+      $("corrBody").innerHTML = rows.map(c => `<tr><td><span class="sev ${esc(c.severity)}">${esc(c.severity)}</span></td><td>${esc(c.confidence)}</td><td>${esc(c.rule_id)}</td><td>${esc(c.title)}</td><td>${esc((c.tools||[]).join(", "))}</td><td>${esc((c.entities||[]).join(", "))}</td><td>${(c.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join("")}</td><td>${(c.evidence||[]).map(e=>`<div>${esc(e)}</div>`).join("")}</td></tr>`).join("") || `<tr><td colspan="8" style="color:var(--dim)">No correlated kill chains triggered.</td></tr>`;
     };
     $("tagPills").innerHTML = `<button class="pill active" data-tag="">All tags</button>` + tags.map(t=>`<button class="pill" data-tag="${esc(t)}">${esc(t)}</button>`).join("");
     $("tagPills").onclick = ev => {
@@ -122,20 +135,34 @@
       draw();
     };
     draw();
+    const tl = rep.timeline || [];
+    if (tl.length) {
+      $("timelineWrap").classList.remove("hidden");
+      $("tlBody").innerHTML = tl.map(e => `<tr><td>${esc(e.timestamp)}</td><td>${esc(e.tool)}</td><td>${esc(e.rule_id)}</td><td><span class="sev ${esc(e.severity)}">${esc(e.severity)}</span></td><td>${esc(e.entity)}</td><td>${esc(e.message)}</td></tr>`).join("");
+    } else {
+      $("timelineWrap").classList.add("hidden");
+    }
+  }
+
+  function rerun() {
+    if (!lastBundle || !wasmModule) return;
+    const rep = JSON.parse(callWasm(lastBundle, scopedFmt("json")));
+    $("status").textContent = `Correlated ${lastCount} report(s) locally (scope=${rep.scope}, 0 network bytes, 0 WASM imports).`;
+    render(rep);
   }
 
   async function handleFiles(fileList) {
     if (!fileList.length || !wasmModule) return;
     const chunks = [];
     for (const f of fileList) chunks.push(await f.text());
+    lastCount = fileList.length;
     lastBundle = new TextEncoder().encode(chunks.join("\x1e"));
-    const rep = JSON.parse(callWasm(lastBundle, "json"));
-    $("status").textContent = `Correlated ${fileList.length} report(s) locally (0 network bytes, 0 WASM imports).`;
-    render(rep);
+    rerun();
   }
 
+  $("scopeSel").addEventListener("change", rerun);
   document.querySelectorAll("button[data-fmt]").forEach(b => {
-    b.onclick = () => { if (lastBundle) $("exportOut").textContent = callWasm(lastBundle, b.dataset.fmt).slice(0, 100000); };
+    b.onclick = () => { if (lastBundle) $("exportOut").textContent = callWasm(lastBundle, scopedFmt(b.dataset.fmt)).slice(0, 100000); };
   });
   const dz = $("dropZone");
   dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("over"); });

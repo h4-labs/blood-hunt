@@ -8,7 +8,7 @@ fn mcp_write_line(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
 }
 
 fn mcp_tool_list_json() -> str {
-    "{\"tools\":[{\"name\":\"hunt_correlate\",\"description\":\"Ingest SARIF 2.1.0 and blood-sbom/evtx/pcap/yara JSON files and run cross-domain kill-chain correlation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"paths\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"format\":{\"type\":\"string\",\"enum\":[\"summary\",\"json\",\"sarif\",\"md\",\"mermaid\",\"csv\"]}},\"required\":[\"paths\"]}},{\"name\":\"hunt_ingest_summary\",\"description\":\"Summarize tools, finding counts, risk score, and grade across input files.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"paths\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"paths\"]}},{\"name\":\"hunt_rules\",\"description\":\"List all 8 HUNT-CORR-* cross-domain correlation rules and tags.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"hunt_tags\",\"description\":\"List correlation rule tags and counts.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"hunt_explain_rule\",\"description\":\"Explain a HUNT-CORR-* rule and remediation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"rule_id\":{\"type\":\"string\"}},\"required\":[\"rule_id\"]}},{\"name\":\"hunt_verify_models\",\"description\":\"Run exhaustive risk/dedup/ingest bounds checks with mutant-kill verification.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"hunt_mermaid\",\"description\":\"Emit a Mermaid flowchart kill-chain diagram across ingested reports.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"paths\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"paths\"]}}]}"
+    "{\"tools\":[{\"name\":\"hunt_correlate\",\"description\":\"Ingest SARIF 2.1.0 and blood-sbom/evtx/pcap/yara JSON files and run cross-domain kill-chain correlation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"paths\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"scope\":{\"type\":\"string\",\"enum\":[\"global\",\"entity\"]},\"exclude_tools\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"format\":{\"type\":\"string\",\"enum\":[\"summary\",\"json\",\"sarif\",\"md\",\"mermaid\",\"csv\"]}},\"required\":[\"paths\"]}},{\"name\":\"hunt_ingest_summary\",\"description\":\"Summarize tools, finding counts, risk score, and grade across input files.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"paths\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"scope\":{\"type\":\"string\",\"enum\":[\"global\",\"entity\"]}},\"required\":[\"paths\"]}},{\"name\":\"hunt_rules\",\"description\":\"List all 9 HUNT-CORR-* cross-domain correlation rules and tags.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"hunt_tags\",\"description\":\"List correlation rule tags and counts.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"hunt_explain_rule\",\"description\":\"Explain a HUNT-CORR-* rule and remediation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"rule_id\":{\"type\":\"string\"}},\"required\":[\"rule_id\"]}},{\"name\":\"hunt_verify_models\",\"description\":\"Run exhaustive risk/dedup/ingest/entity-isolation bounds checks with mutant-kill verification.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"hunt_mermaid\",\"description\":\"Emit a Mermaid flowchart kill-chain diagram across ingested reports.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"paths\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"scope\":{\"type\":\"string\",\"enum\":[\"global\",\"entity\"]}},\"required\":[\"paths\"]}}]}"
 }
 
 fn mcp_ok_text(id_raw: str, text: str) -> str {
@@ -34,9 +34,9 @@ fn mcp_str(cur: std.json.Cursor, name: str) -> Option<str> {
     match f_opt { .Some(fc) => try { .Some(fc.as_str()?) } catch { std.json.Bad { .. } => .None }, .None => .None }
 }
 
-fn mcp_paths(cur: std.json.Cursor) -> Vec<str> {
+fn mcp_str_array(cur: std.json.Cursor, field_name: str) -> Vec<str> {
     let out: Vec<str> = []
-    let f_opt: Option<std.json.Cursor> = try { cur.opt_field("paths")? } catch { std.json.Bad { .. } => .None }
+    let f_opt: Option<std.json.Cursor> = try { cur.opt_field(field_name)? } catch { std.json.Bad { .. } => .None }
     match f_opt {
         .Some(ac) => {
             let pcur = ac
@@ -79,8 +79,9 @@ fn handle_mcp_tool(tool: str, args_cur: std.json.Cursor) -> Result<str, str> nee
         let r1 = check_risk_score_bounds(true); let m1 = check_risk_score_bounds(false)
         let r2 = check_corr_dedup_model(true); let m2 = check_corr_dedup_model(false)
         let r3 = check_ingest_size_cap(true); let m3 = check_ingest_size_cap(false)
-        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated
-        return .Ok("{\"ok\":${ok},\"models\":[{\"name\":\"risk_score_bounds\",\"ok\":${!r1.violated},\"mutant_caught\":${m1.violated}},{\"name\":\"corr_dedup\",\"ok\":${!r2.violated},\"mutant_caught\":${m2.violated}},{\"name\":\"ingest_size_cap\",\"ok\":${!r3.violated},\"mutant_caught\":${m3.violated}}]}")
+        let r4 = check_entity_scope_isolation(true); let m4 = check_entity_scope_isolation(false)
+        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated && !r4.violated && m4.violated
+        return .Ok("{\"ok\":${ok},\"models\":[{\"name\":\"risk_score_bounds\",\"ok\":${!r1.violated},\"mutant_caught\":${m1.violated}},{\"name\":\"corr_dedup\",\"ok\":${!r2.violated},\"mutant_caught\":${m2.violated}},{\"name\":\"ingest_size_cap\",\"ok\":${!r3.violated},\"mutant_caught\":${m3.violated}},{\"name\":\"entity_scope_isolation\",\"ok\":${!r4.violated},\"mutant_caught\":${m4.violated}}]}")
     }
     if tool == "hunt_explain_rule" {
         let rid = match mcp_str(args_cur, "rule_id") { .Some(s) => s, .None => return .Err("missing rule_id") }
@@ -90,15 +91,17 @@ fn handle_mcp_tool(tool: str, args_cur: std.json.Cursor) -> Result<str, str> nee
         }
     }
     if tool != "hunt_correlate" && tool != "hunt_ingest_summary" && tool != "hunt_mermaid" { return .Err("unknown tool '$tool'") }
-    let paths = mcp_paths(args_cur)
+    let paths = mcp_str_array(args_cur, "paths")
     if paths.len() == 0u64 { return .Err("missing required non-empty 'paths' array") }
+    let scope = match mcp_str(args_cur, "scope") { .Some(s) => s, .None => "global" }
+    let excl = mcp_str_array(args_cur, "exclude_tools")
     let findings: Vec<HuntFinding> = []
     let warnings: Vec<str> = []
     for p in paths {
         let raw = std.sys.Fs.read(p)?
         ingest_artifact_json(raw.view_of(), p, mut findings, mut warnings)
     }
-    let rep = correlate_findings(findings, warnings)
+    let rep = correlate_findings_scoped(findings, warnings, scope, excl.view_of())
     if tool == "hunt_mermaid" { return .Ok(emit_mermaid(rep)) }
     if tool == "hunt_ingest_summary" { return .Ok(emit_summary(rep)) }
     let fmt = match mcp_str(args_cur, "format") { .Some(f) => f, .None => "json" }

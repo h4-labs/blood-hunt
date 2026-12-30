@@ -1,8 +1,9 @@
 // Pure data model for blood-hunt (deps: [], caps: []).
 
-pub const VERSION: str = "0.1.1"
+pub const VERSION: str = "0.2.0"
 pub const MAX_INGEST_BYTES: u64 = 16777216u64 // 16 MiB
 pub const MAX_FINDINGS: u64 = 8192u64
+pub const MAX_TIMELINE_EVENTS: u64 = 256u64
 
 @derive(Copy, Eq, Show)
 pub enum Severity {
@@ -53,9 +54,20 @@ pub struct HuntFinding {
     pub rule_id: str
     pub severity: Severity
     pub artifact: str
+    pub entity: str
     pub timestamp: str
     pub message: str
     pub tags: Vec<str>
+}
+
+@derive(Eq, Show)
+pub struct TimelineEvent {
+    pub timestamp: str
+    pub tool: str
+    pub rule_id: str
+    pub severity: Severity
+    pub entity: str
+    pub message: str
 }
 
 @derive(Eq, Show)
@@ -73,8 +85,10 @@ pub struct CorrelatedAlert {
     pub rule_id: str
     pub title: str
     pub severity: Severity
+    pub confidence: str
     pub tags: Vec<str>
     pub tools: Vec<str>
+    pub entities: Vec<str>
     pub evidence: Vec<str>
     pub rationale: str
     pub remediation: str
@@ -82,11 +96,14 @@ pub struct CorrelatedAlert {
 
 @derive(Eq, Show)
 pub struct HuntReport {
+    pub scope: str
     pub risk_score: u64
     pub risk_grade: str
     pub total_findings: u64
     pub tools_seen: Vec<str>
+    pub excluded_tools: Vec<str>
     pub findings: Vec<HuntFinding>
     pub correlations: Vec<CorrelatedAlert>
+    pub timeline: Vec<TimelineEvent>
     pub warnings: Vec<str>
 }

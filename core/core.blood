@@ -14,9 +14,16 @@ pub fn render_report(r: HuntReport, fmt: str) -> Result<str, str> {
     }
 }
 
-// Correlates a newline-separated batch of JSON/SARIF artifacts encoded as UTF-8 bytes
-// (delimiter: 0x1E ASCII Record Separator, fallback: single JSON document) for WASM32.
+// Correlates a 0x1E-separated batch of JSON/SARIF artifacts encoded as UTF-8 bytes for WASM32.
+// Append "-entity" to fmt (e.g. "json-entity", "summary-entity") to isolate by normalized host/entity.
 pub fn correlate_bundle_bytes(raw: [u8], fmt: str) -> str {
+    let f_low = std.text.ascii_lower_str(fmt.trim().clone())
+    let scope = "global"
+    let base_fmt = f_low.clone()
+    if f_low.ends_with("-entity") {
+        scope = "entity"
+        base_fmt = std.text.from_utf8_lossy(std.bytes.of_str(f_low)[0u64..(f_low.len() - 7u64)])
+    }
     let findings: Vec<HuntFinding> = []
     let warnings: Vec<str> = []
     let start: u64 = 0u64
@@ -34,8 +41,8 @@ pub fn correlate_bundle_bytes(raw: [u8], fmt: str) -> str {
         idx += 1u64
         ingest_artifact_json(raw[start..raw.len()], "artifact-${idx}.json", mut findings, mut warnings)
     }
-    let rep = correlate_findings(findings, warnings)
-    match render_report(rep, fmt) {
+    let rep = correlate_findings_scoped(findings, warnings, scope, [])
+    match render_report(rep, base_fmt) {
         .Ok(s) => s
         .Err(e) => "{\"error\":\"$e\"}"
     }
