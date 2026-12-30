@@ -103,3 +103,37 @@ test "fuzz_ingest_never_panics" (seed: u64, mut t: std.Tape) {
     let rep = correlate_findings(findings, warnings)
     assert rep.risk_score <= 100u64
 }
+
+test "latest_4tool_v024_ci_cloud_secret_exfil_chain" {
+    let findings: Vec<HuntFinding> = []
+    let warnings: Vec<str> = []
+
+    let sbom = std.bytes.of_str("{\"schema\":\"blood-sbom-snapshot/v1\",\"root_name\":\"node-a\",\"findings\":[{\"rule_id\":\"BSBOM-CRYPTO-004\",\"severity\":\"medium\",\"message\":\"quic openssl remnant\"},{\"rule_id\":\"BSBOM-FFI-001\",\"severity\":\"high\",\"message\":\"native ffi\"}]}")
+    let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"node-a.evtx\",\"correlations\":[{\"rule_id\":\"EVTX-CORR-006\",\"severity\":\"high\",\"computer\":\"NODE-A\",\"timestamp\":\"2026-12-30T14:00:00Z\",\"title\":\"Suspicious account + priv group\",\"tags\":[\"attack.persistence\",\"attack.t1098\"]},{\"rule_id\":\"EVTX-CORR-007\",\"severity\":\"critical\",\"computer\":\"NODE-A\",\"timestamp\":\"2026-12-30T14:01:00Z\",\"title\":\"Service install + exec\",\"tags\":[\"attack.persistence\",\"attack.t1543.003\"]}]}")
+    let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"node-a.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-016\",\"severity\":\"high\",\"src_ip\":\"NODE-A\",\"timestamp\":\"2026-12-30T14:02:00Z\",\"message\":\"kerberos rc4\"},{\"rule_id\":\"PCAP-SEC-017\",\"severity\":\"critical\",\"src_ip\":\"NODE-A\",\"timestamp\":\"2026-12-30T14:03:00Z\",\"message\":\"ldap simple bind\"},{\"rule_id\":\"PCAP-SEC-018\",\"severity\":\"medium\",\"src_ip\":\"NODE-A\",\"timestamp\":\"2026-12-30T14:04:00Z\",\"message\":\"rdp legacy\"}]}")
+    let yara = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"node-a.bin\",\"matches\":[{\"rule_id\":\"BYARA-033\",\"rule_name\":\"C2 HTTP\",\"severity\":\"high\",\"tags\":[\"attack.t1071\"]},{\"rule_id\":\"BYARA-034\",\"rule_name\":\"VM Detect\",\"severity\":\"medium\",\"tags\":[\"attack.t1497.001\"]},{\"rule_id\":\"BYARA-035\",\"rule_name\":\"CI Token\",\"severity\":\"high\",\"tags\":[\"attack.t1552\",\"supply-chain\"]},{\"rule_id\":\"BYARA-036\",\"rule_name\":\"K8s Token\",\"severity\":\"critical\",\"tags\":[\"attack.t1552.007\",\"cloud\",\"k8s\"]}]}")
+
+    ingest_artifact_json(sbom.view_of(), "sbom.json", mut findings, mut warnings)
+    ingest_artifact_json(evtx.view_of(), "evtx.json", mut findings, mut warnings)
+    ingest_artifact_json(pcap.view_of(), "pcap.json", mut findings, mut warnings)
+    ingest_artifact_json(yara.view_of(), "yara.json", mut findings, mut warnings)
+
+    let rep = correlate_findings_scoped(findings, warnings, "entity", [])
+    assert rep.tools_seen.len() == 4u64
+    assert has_corr(rep, "HUNT-CORR-003")
+    assert has_corr(rep, "HUNT-CORR-007")
+    assert has_corr(rep, "HUNT-CORR-010")
+    assert rep.timeline.len() == 5u64
+    assert rep.timeline[0].rule_id == "EVTX-CORR-006"
+    assert rep.timeline[4].rule_id == "PCAP-SEC-018"
+
+    // Disjoint host must not trigger HUNT-CORR-010 under entity scope
+    let split: Vec<HuntFinding> = []
+    let sw: Vec<str> = []
+    let yara_b = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"node-b.bin\",\"matches\":[{\"rule_id\":\"BYARA-036\",\"rule_name\":\"K8s Token\",\"severity\":\"critical\",\"tags\":[\"attack.t1552.007\",\"cloud\",\"k8s\"]}]}")
+    let pcap_c = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"node-c.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-004\",\"severity\":\"high\",\"src_ip\":\"NODE-C\",\"message\":\"beacon\"}]}")
+    ingest_artifact_json(yara_b.view_of(), "yara-b.json", mut split, mut sw)
+    ingest_artifact_json(pcap_c.view_of(), "pcap-c.json", mut split, mut sw)
+    assert has_corr(correlate_findings_scoped(split, sw, "global", []), "HUNT-CORR-010")
+    assert !has_corr(correlate_findings_scoped(split, sw, "entity", []), "HUNT-CORR-010")
+}

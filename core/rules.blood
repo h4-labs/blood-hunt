@@ -1,4 +1,4 @@
-// 9 cross-domain kill-chain correlation rules (HUNT-CORR-001..009) (deps: [], caps: []).
+// 10 cross-domain kill-chain correlation rules (HUNT-CORR-001..010) (deps: [], caps: []).
 
 pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
     [
@@ -64,6 +64,13 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             tags: ["kill-chain", "triad", "high-confidence", "attack.execution", "attack.command-and-control", "attack.t1059", "attack.t1071"]
             description: "Three or more independent tools converged across execution, payload/memory signatures, and network C2 telemetry."
             remediation: "Trigger incident containment immediately, preserve endpoint memory/disk/PCAP evidence, and block C2 infrastructure."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-010", title: "CI/CD & Cloud Secret Exfiltration Chain"
+            severity: .Critical
+            tags: ["kill-chain", "secrets", "cloud", "supply-chain", "attack.credential-access", "attack.exfiltration", "attack.t1552.007"]
+            description: "Combines CI/CD, Kubernetes, or cloud credential exposure indicators with outbound C2 or cleartext exfiltration telemetry."
+            remediation: "Rotate cloud/CI credentials and K8s service-account tokens, revoke exposed sessions, audit egress logs, and enforce least-privilege secrets."
         },
     ]
 }

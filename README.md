@@ -4,10 +4,10 @@ Zero-authority cross-domain DFIR and AppSec correlation engine in pure **Blood `
 
 - **Core isolation:** `core/` and `wasm/` declare `deps: []`, `caps: []`, `test_caps: []`.
 - **Minimal CLI authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]`.
-- **Zero-import WASM32:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`320,339 B`, SHA-256 `423e402dbf301df0dbcb51c3f704c9ab3ed2b1a6b8bf3540fadd6b4e85544e9f`) — drop multiple `.json`/`.sarif` reports (incl. `blood-evtx v0.4.0` `correlations` and `blood-pcap v0.4.0` `PCAP-SEC-013..015`) and switch between Global and Entity-Scoped correlation directly in your browser.
-- **Verification:** `blood check`, `blood lint` (`0` findings), `5/5` tests, `--fuzz 2s` (`10,615` cases / `391` edges), `9/9` compile-time capability leak controls, `4/4` formal state-machine models with mutant proofs, and `13/13` stdio MCP checks.
+- **Zero-import WASM32:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`325,782 B`, SHA-256 `1f7d48cb437b26eb98ac834c89ff40a87da1d59fdd2240457f6ca3ffdde0e2a0`) — drop multiple `.json`/`.sarif` reports (incl. `blood-sbom v0.9.1`, `blood-evtx v0.5.0` `EVTX-CORR-001..007`, `blood-pcap v0.5.0` `PCAP-SEC-001..018`, and `blood-yara v0.4.0` `BYARA-001..036`) and switch between Global and Entity-Scoped correlation directly in your browser.
+- **Verification:** `blood check`, `blood lint` (`0` findings), `6/6` tests, `--fuzz 2s` (`10,568` cases / `392` edges), `9/9` compile-time capability leak controls, `4/4` formal state-machine models with mutant proofs, and `13/13` stdio MCP checks.
 
-## Correlation Rules (`HUNT-CORR-001..009`)
+## Correlation Rules (`HUNT-CORR-001..010`)
 
 - `HUNT-CORR-001` — Execution + Network C2 Beaconing Chain (`Critical`)
 - `HUNT-CORR-002` — Credential Theft + Cleartext Exposure / Exfiltration (`Critical`)
@@ -18,6 +18,7 @@ Zero-authority cross-domain DFIR and AppSec correlation engine in pure **Blood `
 - `HUNT-CORR-007` — Multi-Artifact Secret or Token Exposure (`High`)
 - `HUNT-CORR-008` — Cryptographic Hygiene & Downgrade Cluster (`Medium`)
 - `HUNT-CORR-009` — Execution + Binary/Memory Signature + Network C2 Triad (`Critical`)
+- `HUNT-CORR-010` — CI/CD & Cloud Secret Exfiltration Chain (`Critical`)
 
 ## Quick Start
 

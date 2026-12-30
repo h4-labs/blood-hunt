@@ -58,6 +58,7 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
     let secret_ev: Vec<str> = []; let secret_tools: Vec<str> = []; let secret_ents: Vec<str> = []
     let crypto_ev: Vec<str> = []; let crypto_tools: Vec<str> = []; let crypto_ents: Vec<str> = []
     let payload_ev: Vec<str> = []; let payload_tools: Vec<str> = []; let payload_ents: Vec<str> = []
+    let cloud_sec_ev: Vec<str> = []; let cloud_sec_tools: Vec<str> = []; let cloud_sec_ents: Vec<str> = []
 
     for f in findings {
         let lbl = "${f.tool}:${f.rule_id} (${f.artifact})"
@@ -140,6 +141,11 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             push_unique_str(mut crypto_tools, f.tool)
             push_unique_str(mut crypto_ents, f.entity)
         }
+        if f.rule_id == "BYARA-035" || f.rule_id == "BYARA-036" || has_tag_prefix(f, "attack.t1552.007") || ((has_tag_prefix(f, "cloud") || has_tag_prefix(f, "k8s") || has_tag_prefix(f, "ci-cd")) && (has_tag_prefix(f, "secret") || has_tag_prefix(f, "attack.t1552") || has_tag_prefix(f, "supply-chain"))) {
+            if cloud_sec_ev.len() < 8u64 { push_unique_str(mut cloud_sec_ev, lbl) }
+            push_unique_str(mut cloud_sec_tools, f.tool)
+            push_unique_str(mut cloud_sec_ents, f.entity)
+        }
     }
 
     if exec_ev.len() > 0u64 && c2_ev.len() > 0u64 {
@@ -197,6 +203,18 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
                 .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: "high", tags: rd.tags, tools: triad_tools, entities: triad_ents, evidence: triad_ev, rationale: rd.description, remediation: rd.remediation })
                 .None => {}
             }
+        }
+    }
+    if cloud_sec_ev.len() > 0u64 && (c2_ev.len() > 0u64 || exfil_ev.len() > 0u64) {
+        let egress_tools = merge_str_lists(c2_tools.view_of(), exfil_tools.view_of(), 16u64)
+        let egress_ents = merge_str_lists(c2_ents.view_of(), exfil_ents.view_of(), 16u64)
+        let egress_ev = merge_str_lists(c2_ev.view_of(), exfil_ev.view_of(), 8u64)
+        let ts = merge_str_lists(cloud_sec_tools.view_of(), egress_tools.view_of(), 16u64)
+        let es = merge_str_lists(cloud_sec_ents.view_of(), egress_ents.view_of(), 16u64)
+        let ev = merge_str_lists(cloud_sec_ev.view_of(), egress_ev.view_of(), 12u64)
+        match find_corr_rule("HUNT-CORR-010") {
+            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-010", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+            .None => {}
         }
     }
 }
