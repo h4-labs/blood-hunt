@@ -1,0 +1,335 @@
+// Pure-Blood universal artifact ingestor for blood-hunt (deps: [], caps: []).
+// Supports SARIF 2.1.0 (any tool incl. blood-sbom/evtx/pcap/yara/CodeQL/Semgrep)
+// and native blood-sbom/evtx/pcap/yara JSON reports.
+
+fn j_opt(cur: std.json.Cursor, name: str) -> Option<std.json.Cursor> {
+    try { cur.opt_field(name)? } catch { std.json.Bad { .. } => .None }
+}
+
+fn j_str(cur: std.json.Cursor, name: str) -> str {
+    match j_opt(cur, name) {
+        .Some(fc) => {
+            let s_opt: Option<str> = try { .Some(fc.as_str()?) } catch { std.json.Bad { .. } => .None }
+            match s_opt { .Some(s) => s, .None => "" }
+        }
+        .None => ""
+    }
+}
+
+pub fn j_next_elem(mut c: std.json.Cursor) -> Option<std.json.Cursor> {
+    try { c.next_elem()? } catch { std.json.Bad { .. } => .None }
+}
+
+fn j_tags(props_opt: Option<std.json.Cursor>) -> Vec<str> {
+    let out: Vec<str> = []
+    let props = match props_opt { .Some(p) => p, .None => return out }
+    let tcur = match j_opt(props, "tags") { .Some(t) => t, .None => return out }
+    loop (i: u64 = 0u64) {
+        if i >= 64u64 { break }
+        match j_next_elem(mut tcur) {
+            .Some(el) => {
+                let s = try { el.as_str()? } catch { std.json.Bad { .. } => continue(i + 1u64) }
+                let clean = std.text.ascii_lower_str(s.trim().clone())
+                if clean.len() > 0u64 { out.push(clean) }
+            }
+            .None => break
+        }
+        continue(i + 1u64)
+    }
+    out
+}
+
+fn j_str_array(cur: std.json.Cursor, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let tcur = match j_opt(cur, name) { .Some(t) => t, .None => return out }
+    loop (i: u64 = 0u64) {
+        if i >= 64u64 { break }
+        match j_next_elem(mut tcur) {
+            .Some(el) => {
+                let s = try { el.as_str()? } catch { std.json.Bad { .. } => continue(i + 1u64) }
+                let clean = std.text.ascii_lower_str(s.trim().clone())
+                if clean.len() > 0u64 { out.push(clean) }
+            }
+            .None => break
+        }
+        continue(i + 1u64)
+    }
+    out
+}
+
+pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFinding>, mut warnings: Vec<str>) {
+    if raw.len() == 0u64 { return }
+    if raw.len() > MAX_INGEST_BYTES {
+        warnings.push("skipped oversized input (${raw.len()} B): $source_name")
+        return
+    }
+    let root = std.json.Cursor.new(raw)
+    let kind_opt: Option<std.json.Kind> = try { .Some(root.kind()?) } catch { std.json.Bad { .. } => .None }
+    match kind_opt {
+        .Some(.Object) => {}
+        _ => {
+            warnings.push("invalid JSON object: $source_name")
+            return
+        }
+    }
+
+    // 1. SARIF 2.1.0 (universal!)
+    match j_opt(root, "runs") {
+        .Some(runs_c) => {
+            let rcur = runs_c
+            loop (ri: u64 = 0u64) {
+                if ri >= 64u64 { break }
+                let run = match j_next_elem(mut rcur) { .Some(x) => x, .None => break }
+                let tool_name = "sarif-tool"
+                let rule_tag_map: std.SecureMap<str, Vec<str>> = std.SecureMap.with_key(derive_sip_key("blood-hunt-rtags"))
+                match j_opt(run, "tool") {
+                    .Some(tc) => match j_opt(tc, "driver") {
+                        .Some(dc) => {
+                            let nm = j_str(dc, "name")
+                            if nm.len() > 0u64 { tool_name = nm }
+                            match j_opt(dc, "rules") {
+                                .Some(rc) => {
+                                    let rlcur = rc
+                                    loop (ki: u64 = 0u64) {
+                                        if ki >= 4096u64 { break }
+                                        let rdef = match j_next_elem(mut rlcur) { .Some(x) => x, .None => break }
+                                        let rid = j_str(rdef, "id")
+                                        let rts = j_tags(j_opt(rdef, "properties"))
+                                        if rid.len() > 0u64 && rts.len() > 0u64 {
+                                            let _ = rule_tag_map.insert(rid, rts)
+                                        }
+                                        continue(ki + 1u64)
+                                    }
+                                }
+                                .None => {}
+                            }
+                        }
+                        .None => {}
+                    }
+                    .None => {}
+                }
+                match j_opt(run, "results") {
+                    .Some(resc) => {
+                        let rs_cur = resc
+                        loop (rsi: u64 = 0u64) {
+                            if rsi >= MAX_FINDINGS { break }
+                            let res = match j_next_elem(mut rs_cur) { .Some(x) => x, .None => break }
+                            if out.len() >= MAX_FINDINGS { warnings.push("reached MAX_FINDINGS"); return }
+                            let rid = j_str(res, "ruleId")
+                            let lvl = j_str(res, "level")
+                            let msg = match j_opt(res, "message") { .Some(mc) => j_str(mc, "text"), .None => "" }
+                            let loc_uri = source_name.clone()
+                            match j_opt(res, "locations") {
+                                .Some(lc) => {
+                                    let lcur = lc
+                                    match j_next_elem(mut lcur) {
+                                        .Some(l0) => match j_opt(l0, "physicalLocation") {
+                                            .Some(pl) => match j_opt(pl, "artifactLocation") {
+                                                .Some(al) => {
+                                                    let u = j_str(al, "uri")
+                                                    if u.len() > 0u64 { loc_uri = u }
+                                                }
+                                                .None => {}
+                                            }
+                                            .None => {}
+                                        }
+                                        .None => {}
+                                    }
+                                }
+                                .None => {}
+                            }
+                            let tags = j_tags(j_opt(res, "properties"))
+                            if tags.len() == 0u64 && rid.len() > 0u64 {
+                                let fallback = try { rule_tag_map.get(rid.clone())? } catch { std.NotFound { .. } => [] }
+                                tags = fallback
+                            }
+                            out.push(HuntFinding {
+                                tool: tool_name.clone()
+                                source_file: source_name.clone()
+                                rule_id: rid
+                                severity: parse_severity(lvl)
+                                artifact: loc_uri
+                                timestamp: ""
+                                message: msg
+                                tags: tags
+                            })
+                            continue(rsi + 1u64)
+                        }
+                    }
+                    .None => {}
+                }
+                continue(ri + 1u64)
+            }
+            return
+        }
+        .None => {}
+    }
+
+    let schema = j_str(root, "schema")
+
+    // 2. blood-sbom-snapshot/v1
+    if schema == "blood-sbom-snapshot/v1" {
+        let art = j_str(root, "root_name")
+        match j_opt(root, "findings") {
+            .Some(fc) => {
+                let fcur = fc
+                loop (fi: u64 = 0u64) {
+                    if fi >= MAX_FINDINGS || out.len() >= MAX_FINDINGS { break }
+                    let f = match j_next_elem(mut fcur) { .Some(x) => x, .None => break }
+                    let rid = j_str(f, "rule_id")
+                    let tgs: Vec<str> = ["supply-chain"]
+                    if rid.contains("TLS") { tgs.push("cwe-295"); tgs.push("crypto") }
+                    else if rid.contains("CRYPTO") { tgs.push("cwe-327"); tgs.push("crypto") }
+                    else if rid.contains("FFI") || rid.contains("UNSAFE") || rid.contains("SYM") { tgs.push("ffi"); tgs.push("cwe-119") }
+                    else if rid.contains("DRIFT") || rid.contains("HASH") || rid.contains("PIN") { tgs.push("cwe-354") }
+                    else if rid.contains("ADV") { tgs.push("cwe-1104") }
+                    else if rid.contains("ARCH") { tgs.push("cwe-22") }
+                    out.push(HuntFinding {
+                        tool: "blood-sbom"
+                        source_file: source_name.clone()
+                        rule_id: rid
+                        severity: parse_severity(j_str(f, "severity"))
+                        artifact: if art.len() > 0u64 { art.clone() } else { source_name.clone() }
+                        timestamp: ""
+                        message: j_str(f, "message")
+                        tags: tgs
+                    })
+                    continue(fi + 1u64)
+                }
+            }
+            .None => {}
+        }
+        return
+    }
+
+    // 3. blood-pcap-report/v1
+    if schema == "blood-pcap-report/v1" {
+        let src = j_str(root, "source")
+        match j_opt(root, "alerts") {
+            .Some(ac) => {
+                let acur = ac
+                loop (ai: u64 = 0u64) {
+                    if ai >= MAX_FINDINGS || out.len() >= MAX_FINDINGS { break }
+                    let a = match j_next_elem(mut acur) { .Some(x) => x, .None => break }
+                    let rid = j_str(a, "rule_id")
+                    let tgs: Vec<str> = ["network"]
+                    if rid == "PCAP-SEC-001" { tgs.push("attack.t1071.004"); tgs.push("attack.exfiltration") }
+                    else if rid == "PCAP-SEC-003" { tgs.push("attack.t1040"); tgs.push("cleartext"); tgs.push("secret") }
+                    else if rid == "PCAP-SEC-004" { tgs.push("attack.t1071"); tgs.push("attack.command-and-control") }
+                    else if rid == "PCAP-SEC-005" { tgs.push("attack.t1046"); tgs.push("attack.discovery") }
+                    else if rid == "PCAP-SEC-006" { tgs.push("cwe-327"); tgs.push("crypto") }
+                    else if rid == "PCAP-SEC-007" { tgs.push("attack.t1105") }
+                    else if rid == "PCAP-SEC-009" { tgs.push("attack.t1557.002") }
+                    else if rid == "PCAP-SEC-010" { tgs.push("attack.t1048.003"); tgs.push("attack.exfiltration") }
+                    else if rid == "PCAP-SEC-011" { tgs.push("attack.t1210"); tgs.push("attack.lateral-movement"); tgs.push("smb") }
+                    else if rid == "PCAP-SEC-012" { tgs.push("attack.t1040"); tgs.push("cleartext"); tgs.push("secret") }
+                    out.push(HuntFinding {
+                        tool: "blood-pcap"
+                        source_file: source_name.clone()
+                        rule_id: rid
+                        severity: parse_severity(j_str(a, "severity"))
+                        artifact: if src.len() > 0u64 { src.clone() } else { source_name.clone() }
+                        timestamp: j_str(a, "timestamp")
+                        message: j_str(a, "message")
+                        tags: tgs
+                    })
+                    continue(ai + 1u64)
+                }
+            }
+            .None => {}
+        }
+        return
+    }
+
+    // 4. blood-yara-report/v1
+    if schema == "blood-yara-report/v1" {
+        let src = j_str(root, "source")
+        match j_opt(root, "matches") {
+            .Some(mc) => {
+                let mcur = mc
+                loop (mi: u64 = 0u64) {
+                    if mi >= MAX_FINDINGS || out.len() >= MAX_FINDINGS { break }
+                    let m = match j_next_elem(mut mcur) { .Some(x) => x, .None => break }
+                    let rid = j_str(m, "rule_id")
+                    let rname = j_str(m, "rule_name")
+                    out.push(HuntFinding {
+                        tool: "blood-yara"
+                        source_file: source_name.clone()
+                        rule_id: rid
+                        severity: parse_severity(j_str(m, "severity"))
+                        artifact: if src.len() > 0u64 { src.clone() } else { source_name.clone() }
+                        timestamp: ""
+                        message: rname
+                        tags: j_str_array(m, "tags")
+                    })
+                    continue(mi + 1u64)
+                }
+            }
+            .None => {}
+        }
+        return
+    }
+
+    // 5. blood-evtx-report/v1 (alerts + tamper)
+    if schema == "blood-evtx-report/v1" || j_opt(root, "sigma_matches").is_some() {
+        let src = j_str(root, "source")
+        match j_opt(root, "sigma_matches") {
+            .Some(sc) => {
+                let scur = sc
+                loop (si: u64 = 0u64) {
+                    if si >= MAX_FINDINGS || out.len() >= MAX_FINDINGS { break }
+                    let s = match j_next_elem(mut scur) { .Some(x) => x, .None => break }
+                    out.push(HuntFinding {
+                        tool: "blood-evtx"
+                        source_file: source_name.clone()
+                        rule_id: j_str(s, "rule_id")
+                        severity: parse_severity(j_str(s, "level"))
+                        artifact: if src.len() > 0u64 { src.clone() } else { source_name.clone() }
+                        timestamp: j_str(s, "timestamp")
+                        message: j_str(s, "title")
+                        tags: j_str_array(s, "tags")
+                    })
+                    continue(si + 1u64)
+                }
+            }
+            .None => {}
+        }
+        match j_opt(root, "tamper_alerts") {
+            .Some(tc) => {
+                let tcur = tc
+                loop (ti: u64 = 0u64) {
+                    if ti >= MAX_FINDINGS || out.len() >= MAX_FINDINGS { break }
+                    let t = match j_next_elem(mut tcur) { .Some(x) => x, .None => break }
+                    out.push(HuntFinding {
+                        tool: "blood-evtx"
+                        source_file: source_name.clone()
+                        rule_id: j_str(t, "rule_id")
+                        severity: parse_severity(j_str(t, "severity"))
+                        artifact: if src.len() > 0u64 { src.clone() } else { source_name.clone() }
+                        timestamp: ""
+                        message: j_str(t, "message")
+                        tags: ["attack.defense-evasion", "attack.t1070"]
+                    })
+                    continue(ti + 1u64)
+                }
+            }
+            .None => {}
+        }
+        return
+    }
+
+    warnings.push("unrecognized JSON report schema: $source_name")
+}
+
+pub fn derive_sip_key(seed_str: str) -> std.crypto.SipKey {
+    let sb = std.bytes.of_str(seed_str).view_of()
+    let b0 = if sb.len() > 0u64 { sb[0] } else { 0x42u8 }
+    let b1 = if sb.len() > 1u64 { sb[1] } else { 0x6Cu8 }
+    let b2 = if sb.len() > 2u64 { sb[2] } else { 0x6Fu8 }
+    let b3 = if sb.len() > 3u64 { sb[3] } else { 0x6Fu8 }
+    let b4 = if sb.len() > 4u64 { sb[4] } else { 0x64u8 }
+    let b5 = if sb.len() > 5u64 { sb[5] } else { 0x48u8 }
+    let b6 = if sb.len() > 6u64 { sb[6] } else { 0x75u8 }
+    let b7 = if sb.len() > 7u64 { sb[7] } else { 0x6Eu8 }
+    std.crypto.SipKey.from_bytes([b0, b1, b2, b3, b4, b5, b6, b7, 0x74u8, 0x3Cu8, 0x9Eu8, 0x17u8, 0xC2u8, 0xB2u8, 0xAEu8, 0x3Du8])
+}

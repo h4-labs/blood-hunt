@@ -1,0 +1,202 @@
+// Pure-Blood kill-chain correlation engine & risk scorer (deps: [], caps: []).
+
+fn has_tag_prefix(f: HuntFinding, pfx: str) -> bool {
+    let p = std.text.ascii_lower_str(pfx.trim().clone())
+    for t in f.tags {
+        if std.text.ascii_lower_str(t).contains(p) { break true }
+    } else { false }
+}
+
+fn push_unique_str(mut xs: Vec<str>, val: str) {
+    let seen = for x in xs { if x == val { break true } } else { false }
+    if !seen && val.len() > 0u64 { xs.push(val.clone()) }
+}
+
+fn compute_grade(score: u64) -> str {
+    if score >= 80u64 { "F" }
+    else if score >= 60u64 { "D" }
+    else if score >= 40u64 { "C" }
+    else if score >= 20u64 { "B" }
+    else { "A" }
+}
+
+fn merge_str_lists(a: [str], b: [str], cap: u64) -> Vec<str> {
+    let m: Vec<str> = []
+    for x in a { if m.len() < cap { push_unique_str(mut m, x) } }
+    for x in b { if m.len() < cap { push_unique_str(mut m, x) } }
+    m
+}
+
+pub fn correlate_findings(findings: Vec<HuntFinding>, warnings: Vec<str>) -> HuntReport {
+    let tools_seen: Vec<str> = []
+    let key = derive_sip_key("blood-hunt-corr")
+    let tech_tools: std.SecureMap<str, Vec<str>> = std.SecureMap.with_key(key)
+    let tech_order: Vec<str> = []
+
+    let exec_ev: Vec<str> = []
+    let exec_tools: Vec<str> = []
+    let c2_ev: Vec<str> = []
+    let c2_tools: Vec<str> = []
+    let cred_ev: Vec<str> = []
+    let cred_tools: Vec<str> = []
+    let exfil_ev: Vec<str> = []
+    let exfil_tools: Vec<str> = []
+    let supply_ev: Vec<str> = []
+    let supply_tools: Vec<str> = []
+    let runtime_ev: Vec<str> = []
+    let runtime_tools: Vec<str> = []
+    let evade_ev: Vec<str> = []
+    let evade_tools: Vec<str> = []
+    let ransom_ev: Vec<str> = []
+    let ransom_tools: Vec<str> = []
+    let disc_ev: Vec<str> = []
+    let disc_tools: Vec<str> = []
+    let lat_ev: Vec<str> = []
+    let lat_tools: Vec<str> = []
+    let secret_ev: Vec<str> = []
+    let secret_tools: Vec<str> = []
+    let crypto_ev: Vec<str> = []
+    let crypto_tools: Vec<str> = []
+
+    let base_pts: u64 = 0u64
+
+    for f in findings {
+        push_unique_str(mut tools_seen, f.tool)
+        base_pts += match f.severity {
+            .Critical => 12u64
+            .High => 7u64
+            .Medium => 3u64
+            .Low => 1u64
+            .Info => 0u64
+        }
+        let lbl = "${f.tool}:${f.rule_id} (${f.artifact})"
+
+        // Technique corroboration index (attack.t*)
+        for t in f.tags {
+            let tl = std.text.ascii_lower_str(t)
+            if tl.starts_with("attack.t") {
+                let prev = try { tech_tools.get(tl.clone())? } catch { std.NotFound { .. } => [] }
+                let had = for x in prev { if x == f.tool { break true } } else { false }
+                if prev.len() == 0u64 { tech_order.push(tl.clone()) }
+                if !had {
+                    prev.push(f.tool.clone())
+                    let _ = tech_tools.insert(tl, prev)
+                }
+            }
+        }
+
+        if has_tag_prefix(f, "attack.t1059") || has_tag_prefix(f, "attack.t1055") || f.rule_id == "BYARA-001" || f.rule_id == "BYARA-004" {
+            if exec_ev.len() < 8u64 { exec_ev.push(lbl.clone()) }
+            push_unique_str(mut exec_tools, f.tool)
+        }
+        if has_tag_prefix(f, "attack.t1071") || has_tag_prefix(f, "attack.t1090") || f.rule_id == "PCAP-SEC-004" || f.rule_id == "PCAP-SEC-001" || f.rule_id == "BYARA-012" {
+            if c2_ev.len() < 8u64 { c2_ev.push(lbl.clone()) }
+            push_unique_str(mut c2_tools, f.tool)
+        }
+        if has_tag_prefix(f, "attack.t1003") || has_tag_prefix(f, "attack.t1558") || f.rule_id == "BYARA-005" || f.rule_id == "BYARA-017" {
+            if cred_ev.len() < 8u64 { cred_ev.push(lbl.clone()) }
+            push_unique_str(mut cred_tools, f.tool)
+        }
+        if has_tag_prefix(f, "attack.t1040") || has_tag_prefix(f, "attack.t1048") || f.rule_id == "PCAP-SEC-003" || f.rule_id == "PCAP-SEC-010" || f.rule_id == "PCAP-SEC-012" {
+            if exfil_ev.len() < 8u64 { exfil_ev.push(lbl.clone()) }
+            push_unique_str(mut exfil_tools, f.tool)
+        }
+        if f.tool == "blood-sbom" && (has_tag_prefix(f, "ffi") || has_tag_prefix(f, "cwe-119") || has_tag_prefix(f, "cwe-354") || has_tag_prefix(f, "cwe-1104") || has_tag_prefix(f, "cwe-22")) {
+            if supply_ev.len() < 8u64 { supply_ev.push(lbl.clone()) }
+            push_unique_str(mut supply_tools, f.tool)
+        }
+        if f.tool != "blood-sbom" && severity_rank(f.severity) >= 2u8 {
+            if runtime_ev.len() < 8u64 { runtime_ev.push(lbl.clone()) }
+            push_unique_str(mut runtime_tools, f.tool)
+        }
+        if f.rule_id.starts_with("EVTX-TAMPER") || has_tag_prefix(f, "attack.t1070") || has_tag_prefix(f, "attack.t1562") || f.rule_id == "BYARA-022" {
+            if evade_ev.len() < 8u64 { evade_ev.push(lbl.clone()) }
+            push_unique_str(mut evade_tools, f.tool)
+        }
+        if has_tag_prefix(f, "attack.t1486") || has_tag_prefix(f, "attack.t1490") || f.rule_id == "BYARA-007" {
+            if ransom_ev.len() < 8u64 { ransom_ev.push(lbl.clone()) }
+            push_unique_str(mut ransom_tools, f.tool)
+        }
+        if has_tag_prefix(f, "attack.t1046") || has_tag_prefix(f, "attack.t1557") || f.rule_id == "PCAP-SEC-005" || f.rule_id == "PCAP-SEC-009" {
+            if disc_ev.len() < 8u64 { disc_ev.push(lbl.clone()) }
+            push_unique_str(mut disc_tools, f.tool)
+        }
+        if has_tag_prefix(f, "attack.t1210") || has_tag_prefix(f, "attack.t1021") || has_tag_prefix(f, "attack.lateral-movement") || f.rule_id == "PCAP-SEC-011" {
+            if lat_ev.len() < 8u64 { lat_ev.push(lbl.clone()) }
+            push_unique_str(mut lat_tools, f.tool)
+        }
+        if has_tag_prefix(f, "secret") || has_tag_prefix(f, "cleartext") || has_tag_prefix(f, "attack.t1552") {
+            if secret_ev.len() < 8u64 { secret_ev.push(lbl.clone()) }
+            push_unique_str(mut secret_tools, f.tool)
+        }
+        if has_tag_prefix(f, "cwe-327") || has_tag_prefix(f, "cwe-295") || f.rule_id == "PCAP-SEC-006" || f.rule_id == "PCAP-SEC-011" || f.rule_id == "PCAP-SEC-012" {
+            if crypto_ev.len() < 8u64 { crypto_ev.push(lbl.clone()) }
+            push_unique_str(mut crypto_tools, f.tool)
+        }
+    }
+
+    let corrs: Vec<CorrelatedAlert> = []
+
+    if exec_ev.len() > 0u64 && c2_ev.len() > 0u64 {
+        let d = find_corr_rule("HUNT-CORR-001")
+        match d { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: merge_str_lists(exec_tools.view_of(), c2_tools.view_of(), 16u64), evidence: merge_str_lists(exec_ev.view_of(), c2_ev.view_of(), 12u64), rationale: rd.description, remediation: rd.remediation }), .None => {} }
+    }
+    if cred_ev.len() > 0u64 && exfil_ev.len() > 0u64 {
+        match find_corr_rule("HUNT-CORR-002") { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: merge_str_lists(cred_tools.view_of(), exfil_tools.view_of(), 16u64), evidence: merge_str_lists(cred_ev.view_of(), exfil_ev.view_of(), 12u64), rationale: rd.description, remediation: rd.remediation }), .None => {} }
+    }
+    if supply_ev.len() > 0u64 && runtime_ev.len() > 0u64 {
+        match find_corr_rule("HUNT-CORR-003") { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: merge_str_lists(supply_tools.view_of(), runtime_tools.view_of(), 16u64), evidence: merge_str_lists(supply_ev.view_of(), runtime_ev.view_of(), 12u64), rationale: rd.description, remediation: rd.remediation }), .None => {} }
+    }
+    if evade_ev.len() > 0u64 && ransom_ev.len() > 0u64 {
+        match find_corr_rule("HUNT-CORR-004") { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: merge_str_lists(evade_tools.view_of(), ransom_tools.view_of(), 16u64), evidence: merge_str_lists(evade_ev.view_of(), ransom_ev.view_of(), 12u64), rationale: rd.description, remediation: rd.remediation }), .None => {} }
+    }
+    if disc_ev.len() > 0u64 && lat_ev.len() > 0u64 {
+        match find_corr_rule("HUNT-CORR-005") { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: merge_str_lists(disc_tools.view_of(), lat_tools.view_of(), 16u64), evidence: merge_str_lists(disc_ev.view_of(), lat_ev.view_of(), 12u64), rationale: rd.description, remediation: rd.remediation }), .None => {} }
+    }
+
+    // HUNT-CORR-006: any ATT&CK technique seen by >= 2 independent tools
+    let shared_techs: Vec<str> = []
+    let shared_tools: Vec<str> = []
+    for tech in tech_order {
+        let ts = try { tech_tools.get(tech.clone())? } catch { std.NotFound { .. } => [] }
+        if ts.len() >= 2u64 {
+            shared_techs.push(tech.clone())
+            for tn in ts { push_unique_str(mut shared_tools, tn) }
+        }
+    }
+    if shared_techs.len() > 0u64 {
+        match find_corr_rule("HUNT-CORR-006") {
+            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: shared_tools, evidence: shared_techs, rationale: rd.description, remediation: rd.remediation })
+            .None => {}
+        }
+    }
+
+    if secret_ev.len() >= 2u64 {
+        match find_corr_rule("HUNT-CORR-007") { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: secret_tools, evidence: secret_ev, rationale: rd.description, remediation: rd.remediation }), .None => {} }
+    }
+    if crypto_ev.len() >= 2u64 {
+        match find_corr_rule("HUNT-CORR-008") { .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, tags: rd.tags, tools: crypto_tools, evidence: crypto_ev, rationale: rd.description, remediation: rd.remediation }), .None => {} }
+    }
+
+    let corr_pts: u64 = 0u64
+    for c in corrs {
+        corr_pts += match c.severity {
+            .Critical => 18u64
+            .High => 12u64
+            .Medium => 6u64
+            _ => 2u64
+        }
+    }
+    let raw_score = base_pts + corr_pts
+    let final_score = if raw_score > 100u64 { 100u64 } else { raw_score }
+
+    HuntReport {
+        risk_score: final_score
+        risk_grade: compute_grade(final_score)
+        total_findings: findings.len()
+        tools_seen: tools_seen
+        findings: findings.clone()
+        correlations: corrs
+        warnings: warnings.clone()
+    }
+}

@@ -1,0 +1,72 @@
+// 8 cross-domain kill-chain correlation rules (HUNT-CORR-001..008) (deps: [], caps: []).
+
+pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
+    [
+        CorrRuleDoc {
+            id: "HUNT-CORR-001", title: "Execution + Network C2 Beaconing Chain"
+            severity: .Critical
+            tags: ["kill-chain", "attack.execution", "attack.command-and-control", "attack.t1059", "attack.t1071"]
+            description: "Combines endpoint execution/injection indicators with outbound C2 beaconing or DNS tunneling alerts."
+            remediation: "Isolate affected host, capture volatile memory, block destination IP/SNI/JA4, and rotate credentials."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-002", title: "Credential Theft + Cleartext Exposure / Exfiltration"
+            severity: .Critical
+            tags: ["kill-chain", "attack.credential-access", "attack.exfiltration", "attack.t1003", "attack.t1040"]
+            description: "Pairs credential-dumping or ticket-abuse signals with cleartext credentials or covert exfiltration traffic."
+            remediation: "Revoke compromised tokens/passwords immediately (double-reset krbtgt if AD is impacted) and audit egress."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-003", title: "Supply-Chain Weakness Coupled With Runtime Alert"
+            severity: .Critical
+            tags: ["kill-chain", "supply-chain", "cwe-1104", "cwe-354"]
+            description: "Links software supply-chain findings (FFI, unsafe, unpinned/drifted lockfiles, vulnerable deps) with runtime/malware detections."
+            remediation: "Quarantine the affected build artifact, verify lockfile provenance, and rebuild from pinned verified sources."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-004", title: "Defense Evasion / Log Tamper + Ransomware Indicators"
+            severity: .High
+            tags: ["kill-chain", "attack.defense-evasion", "attack.impact", "attack.t1490", "attack.t1562.001"]
+            description: "Combines EVTX/Defender/AMSI tampering alerts with backup destruction or ransom-note signatures."
+            remediation: "Sever network access, preserve remaining logs/shadow snapshots, and validate offline backups."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-005", title: "Network Discovery + Lateral Movement Chain"
+            severity: .High
+            tags: ["kill-chain", "attack.discovery", "attack.lateral-movement", "attack.t1046", "attack.t1210"]
+            description: "Correlates SYN scans or ARP conflicts with SMBv1 downgrades, WinRM, or remote-service activity."
+            remediation: "Segment east-west traffic, disable SMBv1, and audit source host authentication logs."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-006", title: "Multi-Tool ATT&CK Technique Corroboration"
+            severity: .High
+            tags: ["corroboration", "mitre-attack", "high-confidence"]
+            description: "Two or more independent security scanners corroborated the exact same MITRE ATT&CK technique ID (attack.t*)."
+            remediation: "Prioritize manual triage; cross-tool corroboration indicates elevated true-positive likelihood."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-007", title: "Multi-Artifact Secret or Token Exposure"
+            severity: .High
+            tags: ["secrets", "attack.credential-access", "attack.t1552", "cwe-798"]
+            description: "Multiple secret, private key, or cleartext credential indicators appeared across separate artifacts or tools."
+            remediation: "Rotate all exposed secrets immediately and enforce secret scanning + redaction in CI."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-008", title: "Cryptographic Hygiene & Downgrade Cluster"
+            severity: .Medium
+            tags: ["crypto", "cwe-327", "cwe-295"]
+            description: "Unaudited TLS/crypto dependencies coincide with deprecated wire protocols (TLS < 1.2, SMBv1, SSH-1.x)."
+            remediation: "Enforce TLS 1.2+/1.3 AEAD, SMBv3 signing, SSH-2.0, and audited cryptographic providers."
+        },
+    ]
+}
+
+pub fn find_corr_rule(rid: str) -> Option<CorrRuleDoc> {
+    let want = std.text.ascii_upper_str(rid.trim().clone())
+    for r in builtin_corr_rules() {
+        if std.text.ascii_upper_str(r.id) == want {
+            return .Some(r.clone())
+        }
+    }
+    .None
+}

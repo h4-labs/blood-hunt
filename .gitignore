@@ -1,0 +1,8 @@
+blood-hunt
+web/blood-hunt.wasm
+*.wasm
+.blood/
+target/
+__pycache__/
+*.pyc
+.DS_Store

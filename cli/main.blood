@@ -1,0 +1,138 @@
+// Minimal-authority CLI for blood-hunt: caps: [.Fs, .Stdio, .Env]
+// Zero .Net, zero .Process, zero allow_ffi.
+
+fn write_stdout_str(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let bs = std.bytes.of_str(s)
+    std.sys.Stdio.write_out(bs.view_of())?
+}
+
+fn usage() needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("blood-hunt ${VERSION} - Zero-authority cross-tool DFIR/AppSec correlator (SARIF/JSON)")
+    std.sys.Stdio.eprintln("")
+    std.sys.Stdio.eprintln("Usage:")
+    std.sys.Stdio.eprintln("  blood-hunt correlate <FILE1> [FILE2 ...] [--tag TAG] [--min-severity LVL] [--format summary|json|sarif|md|mermaid|csv]")
+    std.sys.Stdio.eprintln("  blood-hunt rules [--format json]")
+    std.sys.Stdio.eprintln("  blood-hunt tags [--format json]")
+    std.sys.Stdio.eprintln("  blood-hunt explain <RULE_ID>")
+    std.sys.Stdio.eprintln("  blood-hunt verify-models")
+    std.sys.Stdio.eprintln("  blood-hunt mcp")
+    std.sys.Stdio.eprintln("  blood-hunt version")
+}
+
+fn filter_correlations(corrs: [CorrelatedAlert], tag_filter: str, min_sev: u8) -> Vec<CorrelatedAlert> {
+    let out: Vec<CorrelatedAlert> = []
+    for c in corrs {
+        if severity_rank(c.severity) < min_sev { continue }
+        if tag_filter.len() > 0u64 {
+            let hit = for tg in c.tags {
+                if std.text.ascii_lower_str(tg).contains(tag_filter) { break true }
+            } else { false }
+            if !hit { continue }
+        }
+        out.push(c.clone())
+    }
+    out
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() == 0u64 { usage(); return 2u8 }
+    let cmd = args[0]
+    if cmd == "version" || cmd == "--version" || cmd == "-V" {
+        let _ = try { write_stdout_str("blood-hunt ${VERSION}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        return 0u8
+    }
+    if cmd == "help" || cmd == "--help" || cmd == "-h" { usage(); return 0u8 }
+    if cmd == "mcp" {
+        return try { run_mcp_server()? } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("blood-hunt: I/O error in MCP server"); 1u8 }
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("blood-hunt: invalid UTF-8 in MCP input"); 1u8 }
+        }
+    }
+    if cmd == "verify-models" {
+        let r1 = check_risk_score_bounds(true)
+        let m1 = check_risk_score_bounds(false)
+        let r2 = check_corr_dedup_model(true)
+        let m2 = check_corr_dedup_model(false)
+        let r3 = check_ingest_size_cap(true)
+        let m3 = check_ingest_size_cap(false)
+        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated
+        let _ = try { write_stdout_str("risk_score_bounds: ok=${!r1.violated} states=${r1.states_checked} mutant_caught=${m1.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        let _ = try { write_stdout_str("corr_dedup: ok=${!r2.violated} states=${r2.states_checked} mutant_caught=${m2.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        let _ = try { write_stdout_str("ingest_size_cap: ok=${!r3.violated} states=${r3.states_checked} mutant_caught=${m3.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        return if ok { 0u8 } else { 1u8 }
+    }
+    if cmd == "rules" {
+        let as_json = args.len() >= 3u64 && args[1] == "--format" && args[2] == "json"
+        if as_json {
+            let _ = try { write_stdout_str("${emit_rules_json()}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        } else {
+            for r in builtin_corr_rules() {
+                let _ = try { write_stdout_str("${r.id} [${severity_str(r.severity)}] ${r.title}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+            }
+        }
+        return 0u8
+    }
+    if cmd == "tags" {
+        let as_json = args.len() >= 3u64 && args[1] == "--format" && args[2] == "json"
+        let _ = try { write_stdout_str("${emit_tags_summary(as_json)}")? } catch { std.sys.IoError { .. } => return 1u8 }
+        if as_json { let _ = try { write_stdout_str("\n")? } catch { std.sys.IoError { .. } => return 1u8 } }
+        return 0u8
+    }
+    if cmd == "explain" {
+        if args.len() < 2u64 { std.sys.Stdio.eprintln("blood-hunt: explain requires <RULE_ID>"); return 2u8 }
+        match find_corr_rule(args[1]) {
+            .Some(r) => {
+                let tags_s = std.text.join(r.tags, ", ")
+                let _ = try { write_stdout_str("${r.id} - ${r.title} [${severity_str(r.severity)}]\nTags: ${tags_s}\nDescription: ${r.description}\nRemediation: ${r.remediation}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+                return 0u8
+            }
+            .None => { std.sys.Stdio.eprintln("blood-hunt: unknown rule '${args[1]}'"); return 1u8 }
+        }
+    }
+    if cmd != "correlate" {
+        std.sys.Stdio.eprintln("blood-hunt: unknown command '$cmd'")
+        usage()
+        return 2u8
+    }
+
+    let files: Vec<str> = []
+    let fmt = "summary"
+    let tag_filter = ""
+    let min_sev: u8 = 0u8
+    let idx: u64 = 1u64
+    loop {
+        if idx >= args.len() { break }
+        let a = args[idx].clone()
+        if (a == "--format" || a == "-f") && idx + 1u64 < args.len() { fmt = args[idx + 1u64].clone(); idx += 2u64 }
+        else if a == "--tag" && idx + 1u64 < args.len() { tag_filter = std.text.ascii_lower_str(args[idx + 1u64].trim().clone()); idx += 2u64 }
+        else if a == "--min-severity" && idx + 1u64 < args.len() { min_sev = severity_rank(parse_severity(args[idx + 1u64])); idx += 2u64 }
+        else if !a.starts_with("-") { files.push(a); idx += 1u64 }
+        else { std.sys.Stdio.eprintln("blood-hunt: unexpected option '$a'"); return 2u8 }
+    }
+    if files.len() == 0u64 {
+        std.sys.Stdio.eprintln("blood-hunt: correlate requires at least one <FILE>")
+        return 2u8
+    }
+    let findings: Vec<HuntFinding> = []
+    let warnings: Vec<str> = []
+    for fp in files {
+        let raw = try { std.sys.Fs.read(fp)? } catch { std.sys.IoError { .. } => {
+            warnings.push("failed to read: $fp")
+            continue
+        } }
+        ingest_artifact_json(raw.view_of(), fp, mut findings, mut warnings)
+    }
+    let rep = correlate_findings(findings, warnings)
+    if tag_filter.len() > 0u64 || min_sev > 0u8 {
+        rep.correlations = filter_correlations(rep.correlations.view_of(), tag_filter, min_sev)
+    }
+    match render_report(rep, fmt) {
+        .Ok(s) => {
+            let _ = try { write_stdout_str(s)? } catch { std.sys.IoError { .. } => return 1u8 }
+            if s.len() > 0u64 && !s.ends_with("\n") { let _ = try { write_stdout_str("\n")? } catch { std.sys.IoError { .. } => return 1u8 } }
+            0u8
+        }
+        .Err(e) => { std.sys.Stdio.eprintln("blood-hunt: $e"); 2u8 }
+    }
+}

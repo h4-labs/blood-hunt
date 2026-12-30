@@ -1,0 +1,92 @@
+// Pure data model for blood-hunt (deps: [], caps: []).
+
+pub const VERSION: str = "0.1.0"
+pub const MAX_INGEST_BYTES: u64 = 16777216u64 // 16 MiB
+pub const MAX_FINDINGS: u64 = 8192u64
+
+@derive(Copy, Eq, Show)
+pub enum Severity {
+    Info
+    Low
+    Medium
+    High
+    Critical
+}
+
+pub fn severity_str(s: Severity) -> str {
+    match s {
+        .Info => "info"
+        .Low => "low"
+        .Medium => "medium"
+        .High => "high"
+        .Critical => "critical"
+    }
+}
+
+pub fn severity_rank(s: Severity) -> u8 {
+    match s {
+        .Info => 0u8
+        .Low => 1u8
+        .Medium => 2u8
+        .High => 3u8
+        .Critical => 4u8
+    }
+}
+
+pub fn parse_severity(s: str) -> Severity {
+    let low = std.text.ascii_lower_str(s.trim().clone())
+    match low {
+        "critical" => .Critical
+        "error" => .High
+        "high" => .High
+        "warning" => .Medium
+        "medium" => .Medium
+        "low" => .Low
+        _ => .Info
+    }
+}
+
+@derive(Eq, Show)
+pub struct HuntFinding {
+    pub tool: str
+    pub source_file: str
+    pub rule_id: str
+    pub severity: Severity
+    pub artifact: str
+    pub timestamp: str
+    pub message: str
+    pub tags: Vec<str>
+}
+
+@derive(Eq, Show)
+pub struct CorrRuleDoc {
+    pub id: str
+    pub title: str
+    pub severity: Severity
+    pub tags: Vec<str>
+    pub description: str
+    pub remediation: str
+}
+
+@derive(Eq, Show)
+pub struct CorrelatedAlert {
+    pub rule_id: str
+    pub title: str
+    pub severity: Severity
+    pub tags: Vec<str>
+    pub tools: Vec<str>
+    pub evidence: Vec<str>
+    pub rationale: str
+    pub remediation: str
+}
+
+@derive(Eq, Show)
+pub struct HuntReport {
+    pub risk_score: u64
+    pub risk_grade: str
+    pub total_findings: u64
+    pub tools_seen: Vec<str>
+    pub findings: Vec<HuntFinding>
+    pub correlations: Vec<CorrelatedAlert>
+    pub warnings: Vec<str>
+}

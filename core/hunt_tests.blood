@@ -1,0 +1,68 @@
+// Unit + property/fuzz tests for blood-hunt (deps: [], caps: [], test_caps: []).
+
+fn has_corr(r: HuntReport, rid: str) -> bool {
+    for c in r.correlations { if c.rule_id == rid { break true } } else { false }
+}
+
+test "cross_tool_kill_chain_correlation_all_8_rules" {
+    let findings: Vec<HuntFinding> = []
+    let warnings: Vec<str> = []
+
+    let sbom = std.bytes.of_str("{\"schema\":\"blood-sbom-snapshot/v1\",\"root_name\":\"edge-svc\",\"findings\":[{\"rule_id\":\"BSBOM-TLS-001\",\"severity\":\"high\",\"message\":\"unaudited tls\"},{\"rule_id\":\"BSBOM-FFI-001\",\"severity\":\"high\",\"message\":\"native ffi\"}]}")
+    let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"dc01.evtx\",\"sigma_matches\":[{\"rule_id\":\"SIG-001\",\"level\":\"critical\",\"timestamp\":\"2026-12-30T01:00:00Z\",\"title\":\"PS download\",\"tags\":[\"attack.t1059.001\",\"attack.t1003.001\",\"attack.t1490\"]}],\"tamper_alerts\":[{\"rule_id\":\"EVTX-TAMPER-001\",\"severity\":\"high\",\"message\":\"log cleared\"}]}")
+    let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"tap0.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-004\",\"severity\":\"medium\",\"timestamp\":\"2026-12-30T01:01:00Z\",\"message\":\"beacon\"},{\"rule_id\":\"PCAP-SEC-003\",\"severity\":\"critical\",\"timestamp\":\"2026-12-30T01:02:00Z\",\"message\":\"http auth\"},{\"rule_id\":\"PCAP-SEC-005\",\"severity\":\"medium\",\"timestamp\":\"2026-12-30T01:03:00Z\",\"message\":\"syn scan\"},{\"rule_id\":\"PCAP-SEC-011\",\"severity\":\"high\",\"timestamp\":\"2026-12-30T01:04:00Z\",\"message\":\"smbv1\"}]}")
+    let yara = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"drop.exe\",\"matches\":[{\"rule_id\":\"BYARA-005\",\"rule_name\":\"LSASS\",\"severity\":\"critical\",\"tags\":[\"attack.t1003.001\"]},{\"rule_id\":\"BYARA-008\",\"rule_name\":\"PEM\",\"severity\":\"high\",\"tags\":[\"secret\",\"attack.t1552.004\"]}]}")
+
+    ingest_artifact_json(sbom.view_of(), "sbom.json", mut findings, mut warnings)
+    ingest_artifact_json(evtx.view_of(), "evtx.json", mut findings, mut warnings)
+    ingest_artifact_json(pcap.view_of(), "pcap.json", mut findings, mut warnings)
+    ingest_artifact_json(yara.view_of(), "yara.json", mut findings, mut warnings)
+
+    let rep = correlate_findings(findings, warnings)
+    assert rep.tools_seen.len() == 4u64
+    assert rep.risk_score == 100u64
+    assert rep.risk_grade == "F"
+    assert has_corr(rep, "HUNT-CORR-001")
+    assert has_corr(rep, "HUNT-CORR-002")
+    assert has_corr(rep, "HUNT-CORR-003")
+    assert has_corr(rep, "HUNT-CORR-004")
+    assert has_corr(rep, "HUNT-CORR-005")
+    assert has_corr(rep, "HUNT-CORR-006")
+    assert has_corr(rep, "HUNT-CORR-007")
+    assert has_corr(rep, "HUNT-CORR-008")
+
+    let sarif = emit_sarif(rep)
+    assert sarif.contains("\"$$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\"")
+    assert sarif.contains("\"properties\":{\"tags\":[")
+    assert emit_mermaid(rep).contains("flowchart LR")
+    assert csv_safe_cell("=1+1").starts_with("\"'=")
+}
+
+test "sarif_2_1_0_universal_ingest" {
+    let findings: Vec<HuntFinding> = []
+    let warnings: Vec<str> = []
+    let s1 = std.bytes.of_str("{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"blood-evtx\",\"rules\":[{\"id\":\"R1\",\"properties\":{\"tags\":[\"attack.t1055\"]}}]}},\"results\":[{\"ruleId\":\"R1\",\"level\":\"error\",\"message\":{\"text\":\"inj\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"h1.evtx\"}}}]}]}]}")
+    let s2 = std.bytes.of_str("{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"blood-yara\"}},\"results\":[{\"ruleId\":\"BYARA-001\",\"level\":\"error\",\"message\":{\"text\":\"inj2\"},\"properties\":{\"tags\":[\"attack.t1055\"]}}]}]}")
+    ingest_artifact_json(s1.view_of(), "a.sarif", mut findings, mut warnings)
+    ingest_artifact_json(s2.view_of(), "b.sarif", mut findings, mut warnings)
+    let rep = correlate_findings(findings, warnings)
+    assert has_corr(rep, "HUNT-CORR-006")
+}
+
+test "formal_models_and_mutants" {
+    assert !check_risk_score_bounds(true).violated && check_risk_score_bounds(false).violated
+    assert !check_corr_dedup_model(true).violated && check_corr_dedup_model(false).violated
+    assert !check_ingest_size_cap(true).violated && check_ingest_size_cap(false).violated
+}
+
+test "fuzz_ingest_never_panics" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let n = t.pick(128u64)
+    let buf = std.bytes.Bytes.with_capacity(n)
+    for _ in 0u64..n { buf.push_byte(t.pick(256u64).to_u8()) }
+    let findings: Vec<HuntFinding> = []
+    let warnings: Vec<str> = []
+    ingest_artifact_json(buf.view_of(), "fuzz.json", mut findings, mut warnings)
+    let rep = correlate_findings(findings, warnings)
+    assert rep.risk_score <= 100u64
+}

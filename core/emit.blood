@@ -1,0 +1,253 @@
+// Emitters for blood-hunt: summary, json, sarif 2.1.0, md, mermaid, csv (CWE-1236 safe), tags.
+
+fn hex_u(v: u8) -> u8 {
+    let n = v & 0x0Fu8
+    if n < 10u8 { 48u8 + n } else { 55u8 + n }
+}
+
+pub fn push_json_str(mut out: std.bytes.Bytes, s: str) {
+    out.push_byte(34u8)
+    let b = std.bytes.of_str(s)
+    for i in 0u64..b.len() {
+        let ch = b[i]
+        match ch {
+            34u8 => out.push_str("\\\"")
+            92u8 => out.push_str("\\\\")
+            8u8 => out.push_str("\\b")
+            12u8 => out.push_str("\\f")
+            10u8 => out.push_str("\\n")
+            13u8 => out.push_str("\\r")
+            9u8 => out.push_str("\\t")
+            _ => {
+                if ch < 32u8 {
+                    out.push_str("\\u00")
+                    out.push_byte(hex_u((ch >> 4u8) & 0x0Fu8))
+                    out.push_byte(hex_u(ch & 0x0Fu8))
+                } else {
+                    out.push_byte(ch)
+                }
+            }
+        }
+    }
+    out.push_byte(34u8)
+}
+
+pub fn csv_safe_cell(s: str) -> str {
+    let needs = false
+    if s.len() > 0u64 {
+        let b = std.bytes.of_str(s)
+        loop (i: u64 = 0u64) {
+            if i >= b.len() { break }
+            let ch = b[i]
+            if ch == 61u8 || ch == 43u8 || ch == 45u8 || ch == 64u8 || ch == 9u8 || ch == 13u8 { needs = true; break }
+            if ch > 32u8 { break }
+            continue(i + 1u64)
+        }
+    }
+    let val = if needs { "'$s" } else { s }
+    let out = std.bytes.Bytes.with_capacity(val.len() + 4u64)
+    out.push_byte(34u8)
+    let vb = std.bytes.of_str(val)
+    for i in 0u64..vb.len() {
+        let ch = vb[i]
+        if ch == 34u8 { out.push_str("\"\"") }
+        else if ch == 10u8 || ch == 13u8 { out.push_byte(32u8) }
+        else { out.push_byte(ch) }
+    }
+    out.push_byte(34u8)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_summary(r: HuntReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    out.push_str("blood-hunt ${VERSION} | Risk: ${r.risk_score}/100 (Grade ${r.risk_grade})\n")
+    let all_tools = std.text.join(r.tools_seen, ",")
+    out.push_str("Ingested: findings=${r.total_findings} tools=${all_tools} correlations=${r.correlations.len()}\n")
+    for c in r.correlations {
+        let ct = std.text.join(c.tools, ",")
+        out.push_str("  [${severity_str(c.severity)}] ${c.rule_id} ${c.title} (tools=${ct})\n")
+        for ev in c.evidence { out.push_str("    - $ev\n") }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_json(r: HuntReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("{\"schema\":\"blood-hunt-report/v1\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"risk_score\":${r.risk_score},\"risk_grade\":")
+    push_json_str(mut out, r.risk_grade)
+    out.push_str(",\"total_findings\":${r.total_findings},\"tools\":[")
+    for i in 0u64..r.tools_seen.len() { if i > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, r.tools_seen[i]) }
+    out.push_str("],\"correlations\":[")
+    for i in 0u64..r.correlations.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let c = r.correlations[i]
+        out.push_str("{\"rule_id\":")
+        push_json_str(mut out, c.rule_id)
+        out.push_str(",\"title\":")
+        push_json_str(mut out, c.title)
+        out.push_str(",\"severity\":")
+        push_json_str(mut out, severity_str(c.severity))
+        out.push_str(",\"tags\":[")
+        for ti in 0u64..c.tags.len() { if ti > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, c.tags[ti]) }
+        out.push_str("],\"tools\":[")
+        for ti in 0u64..c.tools.len() { if ti > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, c.tools[ti]) }
+        out.push_str("],\"evidence\":[")
+        for ei in 0u64..c.evidence.len() { if ei > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, c.evidence[ei]) }
+        out.push_str("],\"remediation\":")
+        push_json_str(mut out, c.remediation)
+        out.push_byte(125u8)
+    }
+    out.push_str("],\"warnings\":[")
+    for i in 0u64..r.warnings.len() { if i > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, r.warnings[i]) }
+    out.push_str("]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_sarif(r: HuntReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("{\"$$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"blood-hunt\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"rules\":[")
+    let rules = builtin_corr_rules()
+    for i in 0u64..rules.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let d = rules[i]
+        out.push_str("{\"id\":")
+        push_json_str(mut out, d.id)
+        out.push_str(",\"name\":")
+        push_json_str(mut out, d.title)
+        out.push_str(",\"shortDescription\":{\"text\":")
+        push_json_str(mut out, d.title)
+        out.push_str("},\"fullDescription\":{\"text\":")
+        push_json_str(mut out, d.description)
+        out.push_str("},\"help\":{\"text\":")
+        push_json_str(mut out, d.remediation)
+        out.push_str("},\"properties\":{\"tags\":[")
+        for ti in 0u64..d.tags.len() { if ti > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, d.tags[ti]) }
+        out.push_str("]}}")
+    }
+    out.push_str("]}},\"results\":[")
+    for i in 0u64..r.correlations.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let c = r.correlations[i]
+        let lvl = match c.severity { .Critical => "error", .High => "error", .Medium => "warning", _ => "note" }
+        out.push_str("{\"ruleId\":")
+        push_json_str(mut out, c.rule_id)
+        out.push_str(",\"level\":")
+        push_json_str(mut out, lvl)
+        out.push_str(",\"message\":{\"text\":")
+        let ev_s = std.text.join(c.evidence, "; ")
+        push_json_str(mut out, "${c.title} (${ev_s})")
+        out.push_str("},\"properties\":{\"tags\":[")
+        for ti in 0u64..c.tags.len() { if ti > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, c.tags[ti]) }
+        out.push_str("]}}")
+    }
+    out.push_str("]}]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_mermaid(r: HuntReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    out.push_str("flowchart LR\n")
+    for i in 0u64..r.tools_seen.len() {
+        let safe_t = r.tools_seen[i].replace("\"", "'")
+        out.push_str("  T${i}[\"${safe_t}\"]\n")
+    }
+    for ci in 0u64..r.correlations.len() {
+        let c = r.correlations[ci]
+        out.push_str("  C${ci}[\"${c.rule_id}: ${c.title}\"]\n")
+        for tn in c.tools {
+            for ti in 0u64..r.tools_seen.len() {
+                if r.tools_seen[ti] == tn {
+                    out.push_str("  T${ti} --> C${ci}\n")
+                }
+            }
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_markdown(r: HuntReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    out.push_str("# blood-hunt Incident Correlation Brief\n\n")
+    out.push_str("- **Risk Score:** `${r.risk_score}/100` (Grade `${r.risk_grade}`)\n")
+    out.push_str("- **Findings Ingested:** `${r.total_findings}` across `${r.tools_seen.len()}` tool(s)\n")
+    out.push_str("- **Correlated Chains:** `${r.correlations.len()}`\n\n")
+    if r.correlations.len() > 0u64 {
+        out.push_str("| Rule | Severity | Title | Tools | Evidence |\n|---|---|---|---|---|\n")
+        for c in r.correlations {
+            let ct = std.text.join(c.tools, ", ")
+            let ce = std.text.join(c.evidence, "; ")
+            out.push_str("| `${c.rule_id}` | `${severity_str(c.severity)}` | ${c.title} | ${ct} | ${ce} |\n")
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_csv(r: HuntReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    out.push_str("rule_id,severity,title,tools,evidence\n")
+    for c in r.correlations {
+        let ct = std.text.join(c.tools, ",")
+        let ce = std.text.join(c.evidence, "; ")
+        out.push_str("${csv_safe_cell(c.rule_id)},${csv_safe_cell(severity_str(c.severity))},${csv_safe_cell(c.title)},${csv_safe_cell(ct)},${csv_safe_cell(ce)}\n")
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_rules_json() -> str {
+    let rules = builtin_corr_rules()
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("{\"rules\":[")
+    for i in 0u64..rules.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let d = rules[i]
+        out.push_str("{\"id\":")
+        push_json_str(mut out, d.id)
+        out.push_str(",\"title\":")
+        push_json_str(mut out, d.title)
+        out.push_str(",\"severity\":")
+        push_json_str(mut out, severity_str(d.severity))
+        out.push_str(",\"tags\":[")
+        for ti in 0u64..d.tags.len() { if ti > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, d.tags[ti]) }
+        out.push_str("]}")
+    }
+    out.push_str("]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_tags_summary(as_json: bool) -> str {
+    let counts: std.SecureMap<str, u64> = std.SecureMap.with_key(derive_sip_key("blood-hunt-tags"))
+    let order: Vec<str> = []
+    for d in builtin_corr_rules() {
+        for tg in d.tags {
+            let k = std.text.ascii_lower_str(tg)
+            let cur_opt: Option<u64> = try { .Some(counts.get(k.clone())?) } catch { std.NotFound { .. } => .None }
+            match cur_opt {
+                .Some(c) => { let _ = counts.insert(k, c + 1u64) }
+                .None => { let _ = counts.insert(k.clone(), 1u64); order.push(k) }
+            }
+        }
+    }
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    if as_json {
+        out.push_str("{\"tags\":[")
+        for i in 0u64..order.len() {
+            if i > 0u64 { out.push_byte(44u8) }
+            let k = order[i]
+            let c = try { counts.get(k.clone())? } catch { std.NotFound { .. } => 0u64 }
+            out.push_str("{\"tag\":")
+            push_json_str(mut out, k)
+            out.push_str(",\"rules\":${c}}")
+        }
+        out.push_str("]}")
+    } else {
+        for k in order {
+            let c = try { counts.get(k.clone())? } catch { std.NotFound { .. } => 0u64 }
+            out.push_str("${k}: ${c} rule(s)\n")
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}

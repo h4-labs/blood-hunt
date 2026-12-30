@@ -1,0 +1,42 @@
+// Unified pure-Blood facade for blood-hunt (deps: [], caps: []).
+
+pub fn render_report(r: HuntReport, fmt: str) -> Result<str, str> {
+    match std.text.ascii_lower_str(fmt.trim().clone()) {
+        "summary" => .Ok(emit_summary(r))
+        "text" => .Ok(emit_summary(r))
+        "json" => .Ok(emit_json(r))
+        "sarif" => .Ok(emit_sarif(r))
+        "md" => .Ok(emit_markdown(r))
+        "markdown" => .Ok(emit_markdown(r))
+        "mermaid" => .Ok(emit_mermaid(r))
+        "csv" => .Ok(emit_csv(r))
+        _ => .Err("unsupported format '$fmt' (expected summary|json|sarif|md|mermaid|csv)")
+    }
+}
+
+// Correlates a newline-separated batch of JSON/SARIF artifacts encoded as UTF-8 bytes
+// (delimiter: 0x1E ASCII Record Separator, fallback: single JSON document) for WASM32.
+pub fn correlate_bundle_bytes(raw: [u8], fmt: str) -> str {
+    let findings: Vec<HuntFinding> = []
+    let warnings: Vec<str> = []
+    let start: u64 = 0u64
+    let idx: u64 = 0u64
+    for i in 0u64..raw.len() {
+        if raw[i] == 0x1Eu8 {
+            if i > start {
+                idx += 1u64
+                ingest_artifact_json(raw[start..i], "artifact-${idx}.json", mut findings, mut warnings)
+            }
+            start = i + 1u64
+        }
+    }
+    if start < raw.len() {
+        idx += 1u64
+        ingest_artifact_json(raw[start..raw.len()], "artifact-${idx}.json", mut findings, mut warnings)
+    }
+    let rep = correlate_findings(findings, warnings)
+    match render_report(rep, fmt) {
+        .Ok(s) => s
+        .Err(e) => "{\"error\":\"$e\"}"
+    }
+}

@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:;">
+<title>blood-hunt v0.1.0 — Offline Cross-Tool DFIR Correlator</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --ok:#3fb950; --blue:#58a6ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; background:var(--bg); color:var(--fg); }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; background:var(--panel); }
+  .brand { font-size:16px; font-weight:700; display:flex; align-items:center; gap:10px; }
+  .badge { font-size:11px; padding:2px 8px; border-radius:999px; border:1px solid var(--line); color:var(--dim); }
+  .badge.ok { border-color:var(--ok); color:var(--ok); }
+  main { max-width:1280px; margin:0 auto; padding:18px 20px 40px; }
+  .drop { border:2px dashed var(--line); border-radius:10px; padding:26px; text-align:center; background:var(--panel); cursor:pointer; }
+  .drop.over, .drop:hover { border-color:var(--blue); }
+  .drop input { display:none; }
+  .status { margin-top:10px; color:var(--dim); font-size:12px; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; margin:16px 0; }
+  .kpi { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .kpi .lbl { color:var(--dim); font-size:11px; }
+  .kpi .val { font-size:20px; font-weight:700; margin-top:2px; }
+  .toolbar, .pills { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
+  button.btn, button.pill { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 11px; font:inherit; cursor:pointer; font-size:12px; }
+  button.pill { border-radius:999px; padding:3px 9px; font-size:11px; }
+  button.pill.active { border-color:var(--blue); color:var(--blue); background:#1f2937; }
+  .sev { padding:1px 6px; border-radius:4px; font-size:11px; font-weight:700; text-transform:uppercase; }
+  .sev.critical { background:#490202; color:#ff7b72; }
+  .sev.high { background:#4a2600; color:#f0883e; }
+  .sev.medium { background:#3b2f00; color:#d29922; }
+  .tag { display:inline-block; padding:1px 6px; margin:1px 2px; border-radius:999px; border:1px solid var(--line); color:var(--dim); font-size:11px; }
+  table { width:100%; border-collapse:collapse; font-size:12px; background:var(--panel); border:1px solid var(--line); margin-top:10px; }
+  th, td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--line); vertical-align:top; word-break:break-word; }
+  th { color:var(--dim); background:#1c2128; }
+  pre.out { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; max-height:460px; white-space:pre-wrap; font-size:12px; }
+  .hidden { display:none !important; }
+  footer { color:var(--dim); font-size:11px; margin-top:26px; border-top:1px solid var(--line); padding-top:10px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">blood-hunt <span class="badge">v0.1.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
+  <div><span class="badge">0 WASM imports</span> <span class="badge">caps: [] core</span> <span class="badge">100% offline</span></div>
+</header>
+<main>
+  <label class="drop" id="dropZone">
+    <input type="file" id="fileInput" multiple accept=".json,.sarif,*/*">
+    <div><strong>Drop multiple SARIF 2.1.0 / JSON reports</strong> (<code>blood-sbom</code>, <code>blood-evtx</code>, <code>blood-pcap</code>, <code>blood-yara</code>)</div>
+    <div class="status" id="status">Zero bytes leave your browser. Correlates kill chains locally with freestanding <code>blood-hunt.wasm</code>.</div>
+  </label>
+  <div class="kpis hidden" id="kpis"></div>
+  <div id="results" class="hidden">
+    <div class="pills" id="tagPills"></div>
+    <table><thead><tr><th>Sev</th><th>Rule</th><th>Title</th><th>Tools</th><th>Tags</th><th>Evidence</th></tr></thead><tbody id="corrBody"></tbody></table>
+    <div class="toolbar" style="margin-top:16px">
+      <button class="btn" data-fmt="mermaid">Mermaid Kill-Chain</button>
+      <button class="btn" data-fmt="sarif">SARIF 2.1.0</button>
+      <button class="btn" data-fmt="md">Markdown Brief</button>
+      <button class="btn" data-fmt="csv">CSV (CWE-1236 Safe)</button>
+      <button class="btn" data-fmt="json">JSON</button>
+    </div>
+    <pre class="out" id="exportOut">Select an export format above.</pre>
+  </div>
+  <footer>blood-hunt — Pure Blood <code>0.0.27</code> (<code>deps: []</code>, <code>caps: []</code> core; 0-import <code>wasm32</code>). Strict CSP, zero external requests.</footer>
+</main>
+<script>
+(() => {
+  "use strict";
+  let wasmModule = null, lastBundle = null, activeTag = "";
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+
+  async function initWasm() {
+    const resp = await fetch("./blood-hunt.wasm");
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const bytes = await resp.arrayBuffer();
+    const mod = await WebAssembly.compile(bytes);
+    if (WebAssembly.Module.imports(mod).length !== 0) throw new Error("Expected 0 imports");
+    wasmModule = mod;
+    $("wasmBadge").textContent = `ready (${(bytes.byteLength/1024).toFixed(0)} KiB, 0 imports)`;
+  }
+
+  function callWasm(bundleU8, fmt) {
+    const inst = new WebAssembly.Instance(wasmModule, {});
+    const w = inst.exports;
+    if (typeof w.__wasm_call_ctors === "function") w.__wasm_call_ctors();
+    const enc = new TextEncoder(), dec = new TextDecoder();
+    const fm = enc.encode(fmt);
+    const inLen = Math.max(1, bundleU8.length), fmLen = Math.max(1, fm.length);
+    const inP = w.blood_alloc(inLen, 16) >>> 0, fmP = w.blood_alloc(fmLen, 16) >>> 0;
+    let outCap = Math.max(131072, bundleU8.length * 4), outP = w.blood_alloc(outCap, 16) >>> 0, trapped = false;
+    try {
+      new Uint8Array(w.memory.buffer, inP, bundleU8.length).set(bundleU8);
+      new Uint8Array(w.memory.buffer, fmP, fm.length).set(fm);
+      let n = w.bhunt_correlate(inP, bundleU8.length, fmP, fm.length, outP, outCap);
+      if (n < 0) {
+        w.blood_free(outP, outCap); outCap = (-n) + 64; outP = w.blood_alloc(outCap, 16) >>> 0;
+        n = w.bhunt_correlate(inP, bundleU8.length, fmP, fm.length, outP, outCap);
+      }
+      return dec.decode(new Uint8Array(w.memory.buffer, outP, n));
+    } catch (e) { trapped = true; throw e; }
+    finally { if (!trapped) { w.blood_free(inP, inLen); w.blood_free(fmP, fmLen); w.blood_free(outP, outCap); } }
+  }
+
+  function render(rep) {
+    $("kpis").classList.remove("hidden"); $("results").classList.remove("hidden");
+    $("kpis").innerHTML = [["Risk Score", `${rep.risk_score}/100`], ["Grade", rep.risk_grade], ["Findings", rep.total_findings], ["Tools", rep.tools.length], ["Correlations", rep.correlations.length]]
+      .map(([l,v]) => `<div class="kpi"><div class="lbl">${esc(l)}</div><div class="val">${esc(v)}</div></div>`).join("");
+    const tags = [...new Set(rep.correlations.flatMap(c => c.tags || []))].sort();
+    activeTag = "";
+    const draw = () => {
+      const rows = rep.correlations.filter(c => !activeTag || (c.tags||[]).includes(activeTag));
+      $("corrBody").innerHTML = rows.map(c => `<tr><td><span class="sev ${esc(c.severity)}">${esc(c.severity)}</span></td><td>${esc(c.rule_id)}</td><td>${esc(c.title)}</td><td>${esc((c.tools||[]).join(", "))}</td><td>${(c.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join("")}</td><td>${(c.evidence||[]).map(e=>`<div>${esc(e)}</div>`).join("")}</td></tr>`).join("") || `<tr><td colspan="6" style="color:var(--dim)">No correlated kill chains triggered.</td></tr>`;
+    };
+    $("tagPills").innerHTML = `<button class="pill active" data-tag="">All tags</button>` + tags.map(t=>`<button class="pill" data-tag="${esc(t)}">${esc(t)}</button>`).join("");
+    $("tagPills").onclick = ev => {
+      const b = ev.target.closest("button.pill"); if (!b) return;
+      activeTag = b.dataset.tag;
+      $("tagPills").querySelectorAll("button.pill").forEach(x => x.classList.toggle("active", x === b));
+      draw();
+    };
+    draw();
+  }
+
+  async function handleFiles(fileList) {
+    if (!fileList.length || !wasmModule) return;
+    const chunks = [];
+    for (const f of fileList) chunks.push(await f.text());
+    lastBundle = new TextEncoder().encode(chunks.join("\x1e"));
+    const rep = JSON.parse(callWasm(lastBundle, "json"));
+    $("status").textContent = `Correlated ${fileList.length} report(s) locally (0 network bytes, 0 WASM imports).`;
+    render(rep);
+  }
+
+  document.querySelectorAll("button[data-fmt]").forEach(b => {
+    b.onclick = () => { if (lastBundle) $("exportOut").textContent = callWasm(lastBundle, b.dataset.fmt).slice(0, 100000); };
+  });
+  const dz = $("dropZone");
+  dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("over"); });
+  dz.addEventListener("dragleave", () => dz.classList.remove("over"));
+  dz.addEventListener("drop", e => { e.preventDefault(); dz.classList.remove("over"); handleFiles(e.dataTransfer.files); });
+  $("fileInput").addEventListener("change", e => handleFiles(e.target.files));
+  initWasm().catch(e => { $("wasmBadge").textContent = `wasm err: ${e.message}`; });
+})();
+</script>
+</body>
+</html>
