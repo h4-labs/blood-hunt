@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end stdio MCP test for blood-hunt (8 tools + error codes)."""
+"""End-to-end stdio MCP test for blood-hunt (9 tools + error codes)."""
 import json, subprocess, sys
 
 BIN = sys.argv[1]
@@ -16,6 +16,7 @@ reqs = [
     {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "hunt_verify_models", "arguments": {}}},
     {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "hunt_mermaid", "arguments": {"paths": PATHS}}},
     {"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "hunt_custody", "arguments": {"paths": PATHS}}},
+    {"jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": {"name": "hunt_navigator", "arguments": {"paths": PATHS, "scope": "entity"}}},
     {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "hunt_nope", "arguments": {}}},
     {"jsonrpc": "2.0", "id": 11, "method": "nope/method"},
     {"jsonrpc": "2.0", "id": 12},
@@ -24,11 +25,11 @@ payload = "\n".join(json.dumps(r) for r in reqs) + "\n{bad json\n"
 proc = subprocess.run([BIN, "mcp"], input=payload, text=True, capture_output=True, check=True)
 msgs = [json.loads(ln) for ln in proc.stdout.splitlines() if ln.strip()]
 by_id = {m.get("id"): m for m in msgs}
-assert len(msgs) == 14
+assert len(msgs) == 15
 assert by_id[1]["result"]["protocolVersion"] == "2026-07-28"
 assert by_id[1]["result"]["serverInfo"]["name"] == "blood-hunt"
-assert by_id[1]["result"]["serverInfo"]["version"] == "1.2.0"
-assert len(by_id[2]["result"]["tools"]) == 8
+assert by_id[1]["result"]["serverInfo"]["version"] == "1.3.0"
+assert len(by_id[2]["result"]["tools"]) == 9
 sarif = json.loads(by_id[3]["result"]["content"][0]["text"])
 assert sarif["version"] == "2.1.0" and len(sarif["runs"][0]["results"]) >= 1
 assert "Scope: entity" in by_id[4]["result"]["content"][0]["text"]
@@ -36,12 +37,14 @@ assert len(json.loads(by_id[5]["result"]["content"][0]["text"])["rules"]) == 28
 assert len(json.loads(by_id[6]["result"]["content"][0]["text"])["tags"]) >= 9
 assert "HUNT-CORR-009" in by_id[7]["result"]["content"][0]["text"]
 vm = json.loads(by_id[8]["result"]["content"][0]["text"])
-assert vm["ok"] is True and len(vm["models"]) == 5
+assert vm["ok"] is True and len(vm["models"]) == 7
 assert by_id[9]["result"]["content"][0]["text"].startswith("flowchart LR")
 cust = json.loads(by_id[13]["result"]["content"][0]["text"])
 assert cust["schema"] == "blood-hunt-custody/v1" and len(cust["bundle_sha256"]) == 64 and len(cust["artifacts"]) == len(PATHS)
+nav = json.loads(by_id[14]["result"]["content"][0]["text"])
+assert nav["versions"]["layer"] == "4.5" and nav["domain"] == "enterprise-attack" and isinstance(nav["techniques"], list)
 assert by_id[10]["error"]["code"] == -32602
 assert by_id[11]["error"]["code"] == -32601
 assert by_id[12]["error"]["code"] == -32600
 assert sum(1 for m in msgs if m.get("id") is None and m.get("error", {}).get("code") == -32700) == 1
-print("MCP STDIO SUITE PASSED: 14/14 checks (8 tools, 5 models, 28 rules, custody, errors -32600/-32601/-32602/-32700)")
+print("MCP STDIO SUITE PASSED: 15/15 checks (9 tools, 7 models, 28 rules, custody, navigator v4.5, errors -32600/-32601/-32602/-32700)")

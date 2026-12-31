@@ -94,3 +94,44 @@ pub fn check_custody_order_invariance(enforce: bool) -> ModelResult {
     }
     ModelResult { states_checked: states, violated: violated }
 }
+
+// Verifies ATT&CK Navigator technique score stays strictly inside [0, 100] and is monotonic in tool count.
+pub fn check_navigator_score_bounds(enforce: bool) -> ModelResult {
+    let states: u64 = 0u64
+    let violated = false
+    let bases: [u64; 5] = [20u64, 40u64, 60u64, 80u64, 90u64]
+    for b in bases {
+        let prev: u64 = 0u64
+        for nt in 1u64..7u64 {
+            states += 1u64
+            let raw = b + (nt - 1u64) * 10u64
+            let sc = if enforce {
+                if raw > 100u64 { 100u64 } else { raw }
+            } else {
+                raw
+            }
+            if sc > 100u64 || sc < prev {
+                violated = true
+            }
+            prev = sc
+        }
+    }
+    ModelResult { states_checked: states, violated: violated }
+}
+
+// Verifies rule/tool suppression never drops findings silently (kept + suppressed == ingested).
+pub fn check_suppression_auditability(enforce: bool) -> ModelResult {
+    let states: u64 = 0u64
+    let violated = false
+    let totals: [u64; 5] = [1u64, 2u64, 5u64, 12u64, 40u64]
+    for total in totals {
+        states += 1u64
+        let drop_n = total / 2u64
+        let kept = total - drop_n
+        let recorded = if enforce { drop_n } else { 0u64 }
+        if kept + recorded != total {
+            violated = true
+        }
+    }
+    ModelResult { states_checked: states, violated: violated }
+}

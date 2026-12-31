@@ -622,7 +622,120 @@ pub fn compute_bundle_sha256(digests: [EvidenceDigest]) -> str {
     sha256_hex(buf.view_of())
 }
 
-pub fn correlate_findings_with_custody(findings: Vec<HuntFinding>, warnings: Vec<str>, scope_in: str, excluded_tools: [str], digests: Vec<EvidenceDigest>) -> HuntReport {
+fn is_rule_excluded(rule_id: str, excluded_map: std.SecureMap<str, bool>) -> bool {
+    let k = std.text.ascii_upper_str(rule_id.trim().clone())
+    let hit_opt: Option<bool> = try { .Some(excluded_map.get(k)?) } catch { std.NotFound { .. } => .None }
+    match hit_opt { .Some(v) => v, .None => false }
+}
+
+fn sort_strs_canonical(xs: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in xs {
+        out.push(x.clone())
+        let i = out.len() - 1u64
+        loop {
+            if i == 0u64 { break }
+            if out[i] < out[i - 1u64] {
+                let tmp = out[i - 1u64].clone()
+                out[i - 1u64] = out[i].clone()
+                out[i] = tmp
+                i -= 1u64
+                continue
+            }
+            break
+        }
+    }
+    out
+}
+
+pub fn corr_baseline_key(rule_id: str, entities: [str]) -> str {
+    let rid = std.text.ascii_upper_str(rule_id.trim().clone())
+    let ents = sort_strs_canonical(entities)
+    let es = std.text.join(ents, ",")
+    "${rid}|${es}"
+}
+
+pub fn apply_baseline_json(mut r: HuntReport, baseline_bytes: [u8]) -> Result<u64, str> {
+    if baseline_bytes.len() > MAX_INGEST_BYTES {
+        return .Err("baseline JSON exceeds MAX_INGEST_BYTES")
+    }
+    let root = std.json.Cursor.new(baseline_bytes)
+    let corrs_opt: Option<std.json.Cursor> = try { root.opt_field("correlations")? } catch { std.json.Bad { .. } => return .Err("invalid baseline JSON") }
+    let seen: std.SecureMap<str, bool> = std.SecureMap.with_key(derive_sip_key("blood-hunt-baseline"))
+    match corrs_opt {
+        .Some(ac) => {
+            let pcur = ac
+            loop (i: u64 = 0u64) {
+                if i >= MAX_FINDINGS { break }
+                match j_next_elem(mut pcur) {
+                    .Some(el) => {
+                        let rid = j_str(el, "rule_id")
+                        if rid.len() == 0u64 { continue(i + 1u64) }
+                        let ents: Vec<str> = []
+                        match j_opt(el, "entities") {
+                            .Some(ec) => {
+                                let ecur = ec
+                                loop (ei: u64 = 0u64) {
+                                    if ei >= 64u64 { break }
+                                    match j_next_elem(mut ecur) {
+                                        .Some(ev) => {
+                                            let s_opt: Option<str> = try { .Some(ev.as_str()?) } catch { std.json.Bad { .. } => .None }
+                                            match s_opt { .Some(s) => ents.push(s), .None => {} }
+                                        }
+                                        .None => break
+                                    }
+                                    continue(ei + 1u64)
+                                }
+                            }
+                            .None => {}
+                        }
+                        let _ = seen.insert(corr_baseline_key(rid, ents.view_of()), true)
+                    }
+                    .None => break
+                }
+                continue(i + 1u64)
+            }
+        }
+        .None => return .Err("baseline JSON missing 'correlations' array")
+    }
+    let kept_corrs: Vec<CorrelatedAlert> = []
+    let dropped: u64 = 0u64
+    for c in r.correlations {
+        let k = corr_baseline_key(c.rule_id, c.entities.view_of())
+        let hit_opt: Option<bool> = try { .Some(seen.get(k)?) } catch { std.NotFound { .. } => .None }
+        match hit_opt {
+            .Some(true) => dropped += 1u64
+            _ => kept_corrs.push(c.clone())
+        }
+    }
+    r.correlations = kept_corrs
+    r.baseline_suppressed = dropped
+    let base_pts: u64 = 0u64
+    for f in r.findings {
+        base_pts += match f.severity {
+            .Critical => 12u64
+            .High => 7u64
+            .Medium => 3u64
+            .Low => 1u64
+            .Info => 0u64
+        }
+    }
+    let corr_pts: u64 = 0u64
+    for c in r.correlations {
+        corr_pts += match c.severity {
+            .Critical => 18u64
+            .High => 12u64
+            .Medium => 6u64
+            _ => 2u64
+        }
+    }
+    let raw_score = if r.correlations.len() == 0u64 && dropped > 0u64 { 0u64 } else { base_pts + corr_pts }
+    r.risk_score = if raw_score > 100u64 { 100u64 } else { raw_score }
+    r.risk_grade = compute_grade(r.risk_score)
+    .Ok(dropped)
+}
+
+pub fn correlate_findings_full(findings: Vec<HuntFinding>, warnings: Vec<str>, scope_in: str, excluded_tools: [str], excluded_rules: [str], digests: Vec<EvidenceDigest>) -> HuntReport {
     let scope_mode = if std.text.ascii_lower_str(scope_in.trim().clone()) == "entity" { "entity" } else { "global" }
     let excl_map: std.SecureMap<str, bool> = std.SecureMap.with_key(derive_sip_key("blood-hunt-excl"))
     let excl_clean: Vec<str> = []
@@ -633,12 +746,25 @@ pub fn correlate_findings_with_custody(findings: Vec<HuntFinding>, warnings: Vec
             push_unique_str(mut excl_clean, low)
         }
     }
+    let excl_rule_map: std.SecureMap<str, bool> = std.SecureMap.with_key(derive_sip_key("blood-hunt-excl-rule"))
+    let excl_rules_clean: Vec<str> = []
+    for er in excluded_rules {
+        let up = std.text.ascii_upper_str(er.trim().clone())
+        if up.len() > 0u64 {
+            let _ = excl_rule_map.insert(up.clone(), true)
+            push_unique_str(mut excl_rules_clean, up)
+        }
+    }
 
     let kept: Vec<HuntFinding> = []
     let tools_seen: Vec<str> = []
     let base_pts: u64 = 0u64
+    let suppressed: u64 = 0u64
     for f in findings {
-        if is_tool_excluded(f.tool, excl_map) { continue }
+        if is_tool_excluded(f.tool, excl_map) || is_rule_excluded(f.rule_id, excl_rule_map) {
+            suppressed += 1u64
+            continue
+        }
         push_unique_str(mut tools_seen, f.tool)
         base_pts += match f.severity {
             .Critical => 12u64
@@ -650,7 +776,7 @@ pub fn correlate_findings_with_custody(findings: Vec<HuntFinding>, warnings: Vec
         kept.push(f.clone())
     }
 
-    let corrs: Vec<CorrelatedAlert> = []
+    let raw_corrs: Vec<CorrelatedAlert> = []
     if scope_mode == "entity" {
         let by_ent: std.SecureMap<str, Vec<HuntFinding>> = std.SecureMap.with_key(derive_sip_key("blood-hunt-ent"))
         let ent_order: Vec<str> = []
@@ -664,11 +790,17 @@ pub fn correlate_findings_with_custody(findings: Vec<HuntFinding>, warnings: Vec
         for ek in ent_order {
             let bucket = try { by_ent.get(ek.clone())? } catch { std.NotFound { .. } => [] }
             if bucket.len() > 0u64 {
-                evaluate_bucket(bucket.view_of(), scope_mode, mut corrs)
+                evaluate_bucket(bucket.view_of(), scope_mode, mut raw_corrs)
             }
         }
     } else {
-        evaluate_bucket(kept.view_of(), scope_mode, mut corrs)
+        evaluate_bucket(kept.view_of(), scope_mode, mut raw_corrs)
+    }
+
+    let corrs: Vec<CorrelatedAlert> = []
+    for c in raw_corrs {
+        if is_rule_excluded(c.rule_id, excl_rule_map) { continue }
+        corrs.push(c.clone())
     }
 
     let corr_pts: u64 = 0u64
@@ -692,6 +824,9 @@ pub fn correlate_findings_with_custody(findings: Vec<HuntFinding>, warnings: Vec
         total_findings: kept.len()
         tools_seen: tools_seen
         excluded_tools: excl_clean
+        excluded_rules: excl_rules_clean
+        suppressed_findings: suppressed
+        baseline_suppressed: 0u64
         bundle_sha256: bundle_sha
         evidence_digests: sorted_digests
         findings: kept.clone()
@@ -699,6 +834,10 @@ pub fn correlate_findings_with_custody(findings: Vec<HuntFinding>, warnings: Vec
         timeline: build_sorted_timeline(kept.view_of())
         warnings: warnings.clone()
     }
+}
+
+pub fn correlate_findings_with_custody(findings: Vec<HuntFinding>, warnings: Vec<str>, scope_in: str, excluded_tools: [str], digests: Vec<EvidenceDigest>) -> HuntReport {
+    correlate_findings_full(findings, warnings, scope_in, excluded_tools, [], digests)
 }
 
 pub fn correlate_findings_scoped(findings: Vec<HuntFinding>, warnings: Vec<str>, scope_in: str, excluded_tools: [str]) -> HuntReport {
