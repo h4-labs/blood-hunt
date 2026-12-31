@@ -213,3 +213,27 @@ test "HUNT-CORR-015..017 correlate OT/Docker, ETW/Defender evasion, and browser/
     assert has_corr(correlate_findings_scoped(fs, ws, "global", []), "HUNT-CORR-015")
     assert !has_corr(correlate_findings_scoped(fs, ws, "entity", []), "HUNT-CORR-015")
 }
+
+test "HUNT-CORR-018..019 correlate PE hardening bypasses and debuglink/supply-chain chains" {
+    let f: Vec<HuntFinding> = []
+    let w: Vec<str> = []
+    let bray = std.bytes.of_str("{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"bloodray\"}},\"results\":[{\"ruleId\":\"BRAY029\",\"level\":\"warning\",\"message\":{\"text\":\"no relocs\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"host-x.exe\"}}}]},{\"ruleId\":\"BRAY030\",\"level\":\"warning\",\"message\":{\"text\":\"traversal\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"host-x.elf\"}}}]}]}]}")
+    let yara = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"host-x.exe\",\"matches\":[{\"rule_id\":\"BYARA-040\",\"severity\":\"high\",\"message\":\"reflective\"}]}")
+    let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"host-x.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-004\",\"severity\":\"high\",\"src_ip\":\"HOST-X\",\"message\":\"beacon\"}]}")
+    ingest_artifact_json(bray.view_of(), "bray.sarif", mut f, mut w)
+    ingest_artifact_json(yara.view_of(), "yara.json", mut f, mut w)
+    ingest_artifact_json(pcap.view_of(), "pcap.json", mut f, mut w)
+    let rep = correlate_findings_scoped(f, w, "global", [])
+    assert has_corr(rep, "HUNT-CORR-018")
+    assert has_corr(rep, "HUNT-CORR-019")
+
+    // Disjoint hosts under entity scope must not fire HUNT-CORR-018
+    let fs: Vec<HuntFinding> = []
+    let ws: Vec<str> = []
+    let sbom = std.bytes.of_str("{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"blood-sbom\"}},\"results\":[{\"ruleId\":\"BSBOM-BIN-007\",\"level\":\"warning\",\"message\":{\"text\":\"PE TLS\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"a.exe\"}}}]}]}]}")
+    let yb = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"b.exe\",\"matches\":[{\"rule_id\":\"BYARA-040\",\"severity\":\"high\",\"message\":\"reflective\"}]}")
+    ingest_artifact_json(sbom.view_of(), "sbom.sarif", mut fs, mut ws)
+    ingest_artifact_json(yb.view_of(), "yb.json", mut fs, mut ws)
+    assert has_corr(correlate_findings_scoped(fs, ws, "global", []), "HUNT-CORR-018")
+    assert !has_corr(correlate_findings_scoped(fs, ws, "entity", []), "HUNT-CORR-018")
+}

@@ -121,6 +121,20 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             description: "Combines explicit-credential/Pass-the-Hash logons (`EVTX-CORR-010`), browser NativeMessaging persistence (`BYARA-043`), or browser credential-store access (`BYARA-044`) with C2, exfiltration, or cleartext wire telemetry."
             remediation: "Revoke browser and domain sessions, rotate exposed credentials, audit `NativeMessagingHosts` manifests, and block outbound egress to suspicious hosts."
         },
+        CorrRuleDoc {
+            id: "HUNT-CORR-018", title: "PE Binary Hardening Bypass / Unstripped Symbols + Payload or Execution Chain"
+            severity: .High
+            tags: ["kill-chain", "binary", "pe", "attack.defense-evasion", "cwe-540", "cwe-506"]
+            description: "Combines bloodray/blood-sbom PE hardening anomalies (`BRAY028`/`BSBOM-BIN-006` unstripped COFF symbols, `BRAY029` ASLR without base relocations, `BSBOM-BIN-007` TLS pre-entry surface) with payload, loader, or execution telemetry."
+            remediation: "Strip debug/COFF symbols before distribution, rebuild with valid base relocations (`/DYNAMICBASE` + `.reloc`), and audit TLS callbacks plus runtime execution alerts."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-019", title: "External Debuglink / Supply-Chain Anomaly + Defense Evasion or C2 Chain"
+            severity: .High
+            tags: ["kill-chain", "binary", "supply-chain", "attack.defense-evasion", "cwe-427"]
+            description: "Combines `BRAY030` (`ELF .gnu_debuglink` external/traversal reference) or `BSBOM-CRYPTO-003`/`004` / `BSBOM-DRIFT-*` supply-chain anomalies with defense evasion or C2 telemetry."
+            remediation: "Inspect external `.gnu_debuglink` paths for traversal or untrusted symbol fetches, verify pinned lockfiles and crypto backends, and correlate against host/network alerts."
+        },
     ]
 }
 
