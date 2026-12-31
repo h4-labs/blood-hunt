@@ -61,6 +61,10 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
     let cloud_sec_ev: Vec<str> = []; let cloud_sec_tools: Vec<str> = []; let cloud_sec_ents: Vec<str> = []
     let loader_ev: Vec<str> = []; let loader_tools: Vec<str> = []; let loader_ents: Vec<str> = []
     let clr_ev: Vec<str> = []; let clr_tools: Vec<str> = []; let clr_ents: Vec<str> = []
+    let lsass_agent_ev: Vec<str> = []; let lsass_agent_tools: Vec<str> = []; let lsass_agent_ents: Vec<str> = []
+    let legacy_wire_ev: Vec<str> = []; let legacy_wire_tools: Vec<str> = []; let legacy_wire_ents: Vec<str> = []
+    let rcdata_ref_ev: Vec<str> = []; let rcdata_ref_tools: Vec<str> = []; let rcdata_ref_ents: Vec<str> = []
+    let persist_ev: Vec<str> = []; let persist_tools: Vec<str> = []; let persist_ents: Vec<str> = []
 
     for f in findings {
         let lbl = "${f.tool}:${f.rule_id} (${f.artifact})"
@@ -93,12 +97,12 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             push_unique_str(mut payload_tools, f.tool)
             push_unique_str(mut payload_ents, f.entity)
         }
-        if has_tag_prefix(f, "attack.t1003") || has_tag_prefix(f, "attack.t1558") || f.rule_id == "BYARA-005" || f.rule_id == "BYARA-017" {
+        if has_tag_prefix(f, "attack.t1003") || has_tag_prefix(f, "attack.t1558") || f.rule_id == "BYARA-005" || f.rule_id == "BYARA-017" || f.rule_id == "BYARA-038" || f.rule_id == "EVTX-CORR-009" {
             if cred_ev.len() < 8u64 { push_unique_str(mut cred_ev, lbl) }
             push_unique_str(mut cred_tools, f.tool)
             push_unique_str(mut cred_ents, f.entity)
         }
-        if has_tag_prefix(f, "attack.t1040") || has_tag_prefix(f, "attack.t1048") || f.rule_id == "PCAP-SEC-003" || f.rule_id == "PCAP-SEC-010" || f.rule_id == "PCAP-SEC-012" {
+        if has_tag_prefix(f, "attack.t1040") || has_tag_prefix(f, "attack.t1048") || f.rule_id == "PCAP-SEC-003" || f.rule_id == "PCAP-SEC-010" || f.rule_id == "PCAP-SEC-012" || f.rule_id == "PCAP-SEC-019" || f.rule_id == "PCAP-SEC-020" || f.rule_id == "PCAP-SEC-021" {
             if exfil_ev.len() < 8u64 { push_unique_str(mut exfil_ev, lbl) }
             push_unique_str(mut exfil_tools, f.tool)
             push_unique_str(mut exfil_ents, f.entity)
@@ -148,7 +152,7 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             push_unique_str(mut cloud_sec_tools, f.tool)
             push_unique_str(mut cloud_sec_ents, f.entity)
         }
-        if f.rule_id == "BRAY022" || f.rule_id == "BRAY024" || f.rule_id == "BRAY025" || f.rule_id == "BRAY026" || f.rule_id == "BSBOM-BIN-004" || f.rule_id == "BSBOM-BIN-005" {
+        if f.rule_id == "BRAY022" || f.rule_id == "BRAY024" || f.rule_id == "BRAY025" || f.rule_id == "BRAY026" || f.rule_id == "BSBOM-BIN-004" || f.rule_id == "BSBOM-BIN-005" || f.rule_id == "BYARA-037" || f.rule_id == "BYARA-039" {
             if loader_ev.len() < 8u64 { push_unique_str(mut loader_ev, lbl) }
             push_unique_str(mut loader_tools, f.tool)
             push_unique_str(mut loader_ents, f.entity)
@@ -157,6 +161,26 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             if clr_ev.len() < 8u64 { push_unique_str(mut clr_ev, lbl) }
             push_unique_str(mut clr_tools, f.tool)
             push_unique_str(mut clr_ents, f.entity)
+        }
+        if f.rule_id == "EVTX-CORR-009" || f.rule_id == "BYARA-038" {
+            if lsass_agent_ev.len() < 8u64 { push_unique_str(mut lsass_agent_ev, lbl) }
+            push_unique_str(mut lsass_agent_tools, f.tool)
+            push_unique_str(mut lsass_agent_ents, f.entity)
+        }
+        if f.rule_id == "PCAP-SEC-019" || f.rule_id == "PCAP-SEC-020" || f.rule_id == "PCAP-SEC-021" {
+            if legacy_wire_ev.len() < 8u64 { push_unique_str(mut legacy_wire_ev, lbl) }
+            push_unique_str(mut legacy_wire_tools, f.tool)
+            push_unique_str(mut legacy_wire_ents, f.entity)
+        }
+        if f.rule_id == "BRAY027" || f.rule_id == "CAPA027" || f.rule_id == "BYARA-040" || has_tag_prefix(f, "attack.t1027.009") {
+            if rcdata_ref_ev.len() < 8u64 { push_unique_str(mut rcdata_ref_ev, lbl) }
+            push_unique_str(mut rcdata_ref_tools, f.tool)
+            push_unique_str(mut rcdata_ref_ents, f.entity)
+        }
+        if f.rule_id == "EVTX-CORR-008" || f.rule_id == "EVTX-CORR-003" || has_tag_prefix(f, "attack.t1053") {
+            if persist_ev.len() < 8u64 { push_unique_str(mut persist_ev, lbl) }
+            push_unique_str(mut persist_tools, f.tool)
+            push_unique_str(mut persist_ents, f.entity)
         }
     }
 
@@ -250,6 +274,30 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
         let ev = merge_str_lists(clr_ev.view_of(), rt_ev.view_of(), 12u64)
         match find_corr_rule("HUNT-CORR-012") {
             .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-012", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+            .None => {}
+        }
+    }
+    if lsass_agent_ev.len() > 0u64 && (legacy_wire_ev.len() > 0u64 || c2_ev.len() > 0u64 || exfil_ev.len() > 0u64) {
+        let wt = merge_str_lists(merge_str_lists(legacy_wire_tools.view_of(), c2_tools.view_of(), 16u64).view_of(), exfil_tools.view_of(), 16u64)
+        let we = merge_str_lists(merge_str_lists(legacy_wire_ents.view_of(), c2_ents.view_of(), 16u64).view_of(), exfil_ents.view_of(), 16u64)
+        let wv = merge_str_lists(merge_str_lists(legacy_wire_ev.view_of(), c2_ev.view_of(), 8u64).view_of(), exfil_ev.view_of(), 8u64)
+        let ts = merge_str_lists(lsass_agent_tools.view_of(), wt.view_of(), 16u64)
+        let es = merge_str_lists(lsass_agent_ents.view_of(), we.view_of(), 16u64)
+        let ev = merge_str_lists(lsass_agent_ev.view_of(), wv.view_of(), 12u64)
+        match find_corr_rule("HUNT-CORR-013") {
+            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-013", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+            .None => {}
+        }
+    }
+    if rcdata_ref_ev.len() > 0u64 && (persist_ev.len() > 0u64 || exec_ev.len() > 0u64) {
+        let rt_tools = merge_str_lists(persist_tools.view_of(), exec_tools.view_of(), 16u64)
+        let rt_ents = merge_str_lists(persist_ents.view_of(), exec_ents.view_of(), 16u64)
+        let rt_ev = merge_str_lists(persist_ev.view_of(), exec_ev.view_of(), 8u64)
+        let ts = merge_str_lists(rcdata_ref_tools.view_of(), rt_tools.view_of(), 16u64)
+        let es = merge_str_lists(rcdata_ref_ents.view_of(), rt_ents.view_of(), 16u64)
+        let ev = merge_str_lists(rcdata_ref_ev.view_of(), rt_ev.view_of(), 12u64)
+        match find_corr_rule("HUNT-CORR-014") {
+            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-014", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
             .None => {}
         }
     }
