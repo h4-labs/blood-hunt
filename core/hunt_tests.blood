@@ -237,3 +237,27 @@ test "HUNT-CORR-018..019 correlate PE hardening bypasses and debuglink/supply-ch
     assert has_corr(correlate_findings_scoped(fs, ws, "global", []), "HUNT-CORR-018")
     assert !has_corr(correlate_findings_scoped(fs, ws, "entity", []), "HUNT-CORR-018")
 }
+
+test "HUNT-CORR-020..022 correlate kernel/audit, datastore/NTP, and impersonation/WMI/OIDC chains" {
+    let f: Vec<HuntFinding> = []
+    let w: Vec<str> = []
+    let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"node-z.evtx\",\"anomalies\":[{\"rule_id\":\"EVTX-CORR-012\",\"severity\":\"critical\",\"computer\":\"NODE-Z\",\"message\":\"4719+proc\"}]}")
+    let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"node-z.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-026\",\"severity\":\"high\",\"src_ip\":\"NODE-Z\",\"message\":\"mongodb\"},{\"rule_id\":\"PCAP-SEC-004\",\"severity\":\"high\",\"src_ip\":\"NODE-Z\",\"message\":\"beacon\"}]}")
+    let yara = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"node-z.bin\",\"matches\":[{\"rule_id\":\"BYARA-047\",\"severity\":\"critical\",\"message\":\"GHA OIDC\"},{\"rule_id\":\"BYARA-046\",\"severity\":\"high\",\"message\":\"io_uring\"}]}")
+    ingest_artifact_json(evtx.view_of(), "evtx.json", mut f, mut w)
+    ingest_artifact_json(pcap.view_of(), "pcap.json", mut f, mut w)
+    ingest_artifact_json(yara.view_of(), "yara.json", mut f, mut w)
+    let rep = correlate_findings_scoped(f, w, "global", [])
+    assert has_corr(rep, "HUNT-CORR-020")
+    assert has_corr(rep, "HUNT-CORR-021")
+    assert has_corr(rep, "HUNT-CORR-022")
+
+    let fs: Vec<HuntFinding> = []
+    let ws: Vec<str> = []
+    let p_a = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"db-a.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-025\",\"severity\":\"high\",\"src_ip\":\"DB-A\",\"message\":\"memcached\"}]}")
+    let p_b = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"ws-b.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-004\",\"severity\":\"high\",\"src_ip\":\"WS-B\",\"message\":\"beacon\"}]}")
+    ingest_artifact_json(p_a.view_of(), "pa.json", mut fs, mut ws)
+    ingest_artifact_json(p_b.view_of(), "pb.json", mut fs, mut ws)
+    assert has_corr(correlate_findings_scoped(fs, ws, "global", []), "HUNT-CORR-021")
+    assert !has_corr(correlate_findings_scoped(fs, ws, "entity", []), "HUNT-CORR-021")
+}

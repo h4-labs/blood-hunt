@@ -34,10 +34,10 @@ async function runCall(inputBytes, fmt) {
 }
 
 const rules = JSON.parse(await runCall(new Uint8Array(0), "rules"));
-assert.equal(rules.rules.length, 19);
+assert.equal(rules.rules.length, 22);
 const tags = JSON.parse(await runCall(new Uint8Array(0), "tags"));
 assert.ok(tags.tags.length >= 9);
-console.log(`PASS [2/5]: rules JSON (19 HUNT-CORR rules, ${tags.tags.length} tags)`);
+console.log(`PASS [2/5]: rules JSON (22 HUNT-CORR rules, ${tags.tags.length} tags)`);
 
 const bundle = [
   JSON.stringify({ schema: "blood-yara-report/v1", source: "host-a.bin", matches: [{ rule_id: "BYARA-001", rule_name: "Inject", severity: "critical", tags: ["attack.t1055"] }] }),
@@ -46,7 +46,7 @@ const bundle = [
 ].join("\x1e");
 const repGlobal = JSON.parse(await runCall(new TextEncoder().encode(bundle), "json"));
 assert.equal(repGlobal.schema, "blood-hunt-report/v1");
-assert.equal(repGlobal.version, "0.6.0");
+assert.equal(repGlobal.version, "0.7.0");
 assert.ok(repGlobal.correlations.some((c) => c.rule_id === "HUNT-CORR-001"));
 assert.ok(repGlobal.correlations.some((c) => c.rule_id === "HUNT-CORR-009"));
 assert.equal(repGlobal.timeline.length, 2);

@@ -135,6 +135,27 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             description: "Combines `BRAY030` (`ELF .gnu_debuglink` external/traversal reference) or `BSBOM-CRYPTO-003`/`004` / `BSBOM-DRIFT-*` supply-chain anomalies with defense evasion or C2 telemetry."
             remediation: "Inspect external `.gnu_debuglink` paths for traversal or untrusted symbol fetches, verify pinned lockfiles and crypto backends, and correlate against host/network alerts."
         },
+        CorrRuleDoc {
+            id: "HUNT-CORR-020", title: "Kernel Driver / Fileless Exec + Audit-Policy or Defense Evasion Chain"
+            severity: .Critical
+            tags: ["kill-chain", "kernel", "attack.persistence", "attack.defense-evasion", "attack.t1014", "attack.t1562.002"]
+            description: "Combines audit-policy tampering (`EVTX-CORR-012`), unsigned/kernel driver loads (`EVTX-CORR-013`), or `io_uring`/`memfd_create` fileless execution (`BYARA-046`) with defense evasion, execution, or loader telemetry."
+            remediation: "Isolate the host, validate loaded kernel drivers against LOLDrivers blocklists, restore audit policies via GPO, and capture volatile memory."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-021", title: "Unauthenticated Memcached / MongoDB / NTP Control + C2 or Exfiltration Chain"
+            severity: .High
+            tags: ["kill-chain", "network", "cleartext", "attack.collection", "attack.impact", "attack.t1190", "attack.t1498.002"]
+            description: "Combines unauthenticated Memcached (`PCAP-SEC-025`), plaintext MongoDB (`PCAP-SEC-026`), or NTP Mode 6/7 (`PCAP-SEC-027`) traffic with C2, exfiltration, or execution telemetry."
+            remediation: "Restrict Memcached/MongoDB to private networks with TLS+auth, disable NTP Mode 6/7 monitor queries, and investigate anomalous egress."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-022", title: "Token Impersonation / WMI Persistence / GHA OIDC Theft + Credential or C2 Chain"
+            severity: .Critical
+            tags: ["kill-chain", "ci-cd", "attack.privilege-escalation", "attack.persistence", "attack.t1134.001", "attack.t1546.003", "attack.t1552.001"]
+            description: "Combines named-pipe impersonation (`BYARA-045`), GitHub Actions OIDC/runner token harvesting (`BYARA-047`), or WMI event-subscription persistence (`BYARA-048`) with credential, C2, or exfiltration telemetry."
+            remediation: "Rotate runner/OIDC and privileged tokens, inspect `root\\subscription` WMI filters/consumers, audit `SeImpersonatePrivilege`, and block C2 destinations."
+        },
     ]
 }
 
