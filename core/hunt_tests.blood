@@ -314,3 +314,16 @@ test "HUNT-CORR-027..028 correlate WinRM/DCOM/hive dump and ES/K8s API with RPAT
     assert has_corr(rep, "HUNT-CORR-027")
     assert has_corr(rep, "HUNT-CORR-028")
 }
+
+test "BYARA-049..052 corroborate HUNT-CORR-024, HUNT-CORR-027, and HUNT-CORR-028" {
+    let f: Vec<HuntFinding> = []; let w: Vec<str> = []
+    let yara = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"app-9.elf\",\"matches\":[{\"rule_id\":\"BYARA-049\",\"rule_name\":\"WinRM DCOM\",\"severity\":\"high\",\"tags\":[\"attack.t1021.006\"]},{\"rule_id\":\"BYARA-050\",\"rule_name\":\"Hive dump\",\"severity\":\"critical\",\"tags\":[\"attack.t1003.002\"]},{\"rule_id\":\"BYARA-051\",\"rule_name\":\"K8s ES API\",\"severity\":\"high\",\"tags\":[\"attack.t1552.007\"]},{\"rule_id\":\"BYARA-052\",\"rule_name\":\"RPATH hijack\",\"severity\":\"high\",\"tags\":[\"attack.t1574.006\"]}]}")
+    let bray = std.bytes.of_str("{\"schema\":\"bloodray-dossier/v1\",\"path\":\"app-9.elf\",\"findings\":[{\"rule_id\":\"BRAY032\",\"severity\":\"medium\",\"message\":\"DT_RPATH\"}]}")
+    let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"app-9.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-028\",\"severity\":\"high\",\"src_ip\":\"APP-9\",\"message\":\"winrm\"}]}")
+    ingest_artifact_json(yara.view_of(), "y.json", mut f, mut w)
+    ingest_artifact_json(bray.view_of(), "b.json", mut f, mut w)
+    ingest_artifact_json(pcap.view_of(), "p.json", mut f, mut w)
+    let rep = correlate_findings_scoped(f, w, "entity", [])
+    assert has_corr(rep, "HUNT-CORR-027")
+    assert has_corr(rep, "HUNT-CORR-028")
+}

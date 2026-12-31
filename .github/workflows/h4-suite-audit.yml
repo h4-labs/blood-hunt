@@ -1,0 +1,27 @@
+name: h4-suite-audit
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  cross-suite-self-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run SHA-256 verified 6-tool self-audit
+        run: bash examples/suite_audit.sh ./suite-audit-out
+      - name: Upload correlated dossier & chain-of-custody artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: h4-suite-audit-dossier
+          path: |
+            suite-audit-out/summary.txt
+            suite-audit-out/correlated.sarif
+            suite-audit-out/custody.json
+            suite-audit-out/graph.mmd
+            suite-audit-out/dossier.html

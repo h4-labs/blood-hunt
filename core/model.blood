@@ -1,6 +1,6 @@
 // Pure data model for blood-hunt (deps: [], caps: []).
 
-pub const VERSION: str = "1.1.0"
+pub const VERSION: str = "1.2.0"
 pub const MAX_INGEST_BYTES: u64 = 16777216u64 // 16 MiB
 pub const MAX_FINDINGS: u64 = 8192u64
 pub const MAX_TIMELINE_EVENTS: u64 = 256u64
