@@ -65,6 +65,9 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
     let legacy_wire_ev: Vec<str> = []; let legacy_wire_tools: Vec<str> = []; let legacy_wire_ents: Vec<str> = []
     let rcdata_ref_ev: Vec<str> = []; let rcdata_ref_tools: Vec<str> = []; let rcdata_ref_ents: Vec<str> = []
     let persist_ev: Vec<str> = []; let persist_tools: Vec<str> = []; let persist_ents: Vec<str> = []
+    let ot_docker_ev: Vec<str> = []; let ot_docker_tools: Vec<str> = []; let ot_docker_ents: Vec<str> = []
+    let ctl_evade_ev: Vec<str> = []; let ctl_evade_tools: Vec<str> = []; let ctl_evade_ents: Vec<str> = []
+    let browser_pth_ev: Vec<str> = []; let browser_pth_tools: Vec<str> = []; let browser_pth_ents: Vec<str> = []
 
     for f in findings {
         let lbl = "${f.tool}:${f.rule_id} (${f.artifact})"
@@ -182,6 +185,21 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             push_unique_str(mut persist_tools, f.tool)
             push_unique_str(mut persist_ents, f.entity)
         }
+        if f.rule_id == "PCAP-SEC-022" || f.rule_id == "PCAP-SEC-023" || f.rule_id == "PCAP-SEC-024" {
+            if ot_docker_ev.len() < 8u64 { push_unique_str(mut ot_docker_ev, lbl) }
+            push_unique_str(mut ot_docker_tools, f.tool)
+            push_unique_str(mut ot_docker_ents, f.entity)
+        }
+        if f.rule_id == "EVTX-CORR-011" || f.rule_id == "BYARA-042" || f.rule_id == "BYARA-041" {
+            if ctl_evade_ev.len() < 8u64 { push_unique_str(mut ctl_evade_ev, lbl) }
+            push_unique_str(mut ctl_evade_tools, f.tool)
+            push_unique_str(mut ctl_evade_ents, f.entity)
+        }
+        if f.rule_id == "EVTX-CORR-010" || f.rule_id == "BYARA-043" || f.rule_id == "BYARA-044" {
+            if browser_pth_ev.len() < 8u64 { push_unique_str(mut browser_pth_ev, lbl) }
+            push_unique_str(mut browser_pth_tools, f.tool)
+            push_unique_str(mut browser_pth_ents, f.entity)
+        }
     }
 
     if exec_ev.len() > 0u64 && c2_ev.len() > 0u64 {
@@ -298,6 +316,42 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
         let ev = merge_str_lists(rcdata_ref_ev.view_of(), rt_ev.view_of(), 12u64)
         match find_corr_rule("HUNT-CORR-014") {
             .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-014", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+            .None => {}
+        }
+    }
+    if ot_docker_ev.len() > 0u64 && (exec_ev.len() > 0u64 || persist_ev.len() > 0u64 || c2_ev.len() > 0u64) {
+        let rt_tools = merge_str_lists(merge_str_lists(exec_tools.view_of(), persist_tools.view_of(), 16u64).view_of(), c2_tools.view_of(), 16u64)
+        let rt_ents = merge_str_lists(merge_str_lists(exec_ents.view_of(), persist_ents.view_of(), 16u64).view_of(), c2_ents.view_of(), 16u64)
+        let rt_ev = merge_str_lists(merge_str_lists(exec_ev.view_of(), persist_ev.view_of(), 8u64).view_of(), c2_ev.view_of(), 8u64)
+        let ts = merge_str_lists(ot_docker_tools.view_of(), rt_tools.view_of(), 16u64)
+        let es = merge_str_lists(ot_docker_ents.view_of(), rt_ents.view_of(), 16u64)
+        let ev = merge_str_lists(ot_docker_ev.view_of(), rt_ev.view_of(), 12u64)
+        match find_corr_rule("HUNT-CORR-015") {
+            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-015", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+            .None => {}
+        }
+    }
+    if ctl_evade_ev.len() > 0u64 && (exec_ev.len() > 0u64 || payload_ev.len() > 0u64 || rcdata_ref_ev.len() > 0u64) {
+        let rt_tools = merge_str_lists(merge_str_lists(exec_tools.view_of(), payload_tools.view_of(), 16u64).view_of(), rcdata_ref_tools.view_of(), 16u64)
+        let rt_ents = merge_str_lists(merge_str_lists(exec_ents.view_of(), payload_ents.view_of(), 16u64).view_of(), rcdata_ref_ents.view_of(), 16u64)
+        let rt_ev = merge_str_lists(merge_str_lists(exec_ev.view_of(), payload_ev.view_of(), 8u64).view_of(), rcdata_ref_ev.view_of(), 8u64)
+        let ts = merge_str_lists(ctl_evade_tools.view_of(), rt_tools.view_of(), 16u64)
+        let es = merge_str_lists(ctl_evade_ents.view_of(), rt_ents.view_of(), 16u64)
+        let ev = merge_str_lists(ctl_evade_ev.view_of(), rt_ev.view_of(), 12u64)
+        match find_corr_rule("HUNT-CORR-016") {
+            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-016", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+            .None => {}
+        }
+    }
+    if browser_pth_ev.len() > 0u64 && (c2_ev.len() > 0u64 || exfil_ev.len() > 0u64 || legacy_wire_ev.len() > 0u64) {
+        let wt = merge_str_lists(merge_str_lists(c2_tools.view_of(), exfil_tools.view_of(), 16u64).view_of(), legacy_wire_tools.view_of(), 16u64)
+        let we = merge_str_lists(merge_str_lists(c2_ents.view_of(), exfil_ents.view_of(), 16u64).view_of(), legacy_wire_ents.view_of(), 16u64)
+        let wv = merge_str_lists(merge_str_lists(c2_ev.view_of(), exfil_ev.view_of(), 8u64).view_of(), legacy_wire_ev.view_of(), 8u64)
+        let ts = merge_str_lists(browser_pth_tools.view_of(), wt.view_of(), 16u64)
+        let es = merge_str_lists(browser_pth_ents.view_of(), we.view_of(), 16u64)
+        let ev = merge_str_lists(browser_pth_ev.view_of(), wv.view_of(), 12u64)
+        match find_corr_rule("HUNT-CORR-017") {
+            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-017", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
             .None => {}
         }
     }

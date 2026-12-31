@@ -187,3 +187,29 @@ test "HUNT-CORR-013 and HUNT-CORR-014 correlate v0.5/v0.6/v7.3 companion rules" 
     assert has_corr(correlate_findings_scoped(f2, w2, "global", []), "HUNT-CORR-013")
     assert !has_corr(correlate_findings_scoped(f2, w2, "entity", []), "HUNT-CORR-013")
 }
+
+
+test "HUNT-CORR-015..017 correlate OT/Docker, ETW/Defender evasion, and browser/PtH chains" {
+    let f: Vec<HuntFinding> = []
+    let w: Vec<str> = []
+    let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"node-1.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-024\",\"severity\":\"critical\",\"src_ip\":\"NODE-1\",\"message\":\"Docker 2375\"},{\"rule_id\":\"PCAP-SEC-004\",\"severity\":\"high\",\"src_ip\":\"NODE-1\",\"message\":\"beacon\"}]}")
+    let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"node-1.evtx\",\"anomalies\":[{\"rule_id\":\"EVTX-CORR-011\",\"severity\":\"critical\",\"computer\":\"NODE-1\",\"message\":\"defender-off+proc\"},{\"rule_id\":\"EVTX-CORR-010\",\"severity\":\"critical\",\"computer\":\"NODE-1\",\"message\":\"pth+net\"}]}")
+    let yara = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"node-1.bin\",\"matches\":[{\"rule_id\":\"BYARA-042\",\"severity\":\"high\",\"message\":\"ETW/AMSI\"},{\"rule_id\":\"BYARA-044\",\"severity\":\"medium\",\"message\":\"browser creds\"}]}")
+    ingest_artifact_json(pcap.view_of(), "pcap.json", mut f, mut w)
+    ingest_artifact_json(evtx.view_of(), "evtx.json", mut f, mut w)
+    ingest_artifact_json(yara.view_of(), "yara.json", mut f, mut w)
+    let rep = correlate_findings_scoped(f, w, "global", [])
+    assert has_corr(rep, "HUNT-CORR-015")
+    assert has_corr(rep, "HUNT-CORR-016")
+    assert has_corr(rep, "HUNT-CORR-017")
+
+    // Disjoint hosts must not fire HUNT-CORR-015 under entity scope
+    let fs: Vec<HuntFinding> = []
+    let ws: Vec<str> = []
+    let p_a = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"ot-a.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-022\",\"severity\":\"critical\",\"src_ip\":\"OT-A\",\"message\":\"Modbus write\"}]}")
+    let p_b = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"ws-b.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-004\",\"severity\":\"high\",\"src_ip\":\"WS-B\",\"message\":\"beacon\"}]}")
+    ingest_artifact_json(p_a.view_of(), "p-a.json", mut fs, mut ws)
+    ingest_artifact_json(p_b.view_of(), "p-b.json", mut fs, mut ws)
+    assert has_corr(correlate_findings_scoped(fs, ws, "global", []), "HUNT-CORR-015")
+    assert !has_corr(correlate_findings_scoped(fs, ws, "entity", []), "HUNT-CORR-015")
+}

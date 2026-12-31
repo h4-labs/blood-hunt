@@ -100,6 +100,27 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             description: "Combines a bloodray high-entropy PE `RT_RCDATA` embedded payload (`BRAY027`/`CAPA027`) or reflective `.NET` loader (`BYARA-040`) with scheduled-task persistence (`EVTX-CORR-008`), service creation (`EVTX-CORR-003`), or execution telemetry."
             remediation: "Quarantine the binary, carve and inspect the embedded resource or in-memory assembly, audit scheduled tasks and services, and review child process trees."
         },
+        CorrRuleDoc {
+            id: "HUNT-CORR-015", title: "OT / IoT / Docker Remote API Exposure + Execution or C2 Chain"
+            severity: .Critical
+            tags: ["kill-chain", "ot", "iot", "container", "attack.impact", "attack.execution", "attack.t0855", "attack.t1610"]
+            description: "Combines unauthenticated Modbus/TCP writes (`PCAP-SEC-022`), cleartext MQTT credentials (`PCAP-SEC-023`), or unencrypted Docker Remote API TCP/2375 (`PCAP-SEC-024`) with execution, persistence, or C2 telemetry."
+            remediation: "Isolate OT/IoT VLANs, disable TCP/2375, enforce MQTTS and Modbus/TCP Security, rotate broker credentials, and inspect affected workloads."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-016", title: "Security Control / ETW-AMSI Evasion + Execution or Payload Chain"
+            severity: .Critical
+            tags: ["kill-chain", "defense-evasion", "attack.defense-evasion", "attack.t1562.001", "attack.t1574.012"]
+            description: "Combines Defender/EventLog disabling (`EVTX-CORR-011`) or user-mode ETW/AMSI patching markers (`BYARA-042`) with execution, payload, `COR_PROFILER` hijack (`BYARA-041`), or `RT_RCDATA`/reflective `.NET` indicators."
+            remediation: "Restore tamper protection, inspect hooked ntdll/amsi exports and `COR_PROFILER` environment/registry entries, and capture endpoint memory."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-017", title: "Browser / Explicit-Credential Theft + Lateral or Exfiltration Chain"
+            severity: .Critical
+            tags: ["kill-chain", "credential-access", "browser", "attack.credential-access", "attack.t1550.002", "attack.t1555.003"]
+            description: "Combines explicit-credential/Pass-the-Hash logons (`EVTX-CORR-010`), browser NativeMessaging persistence (`BYARA-043`), or browser credential-store access (`BYARA-044`) with C2, exfiltration, or cleartext wire telemetry."
+            remediation: "Revoke browser and domain sessions, rotate exposed credentials, audit `NativeMessagingHosts` manifests, and block outbound egress to suspicious hosts."
+        },
     ]
 }
 
