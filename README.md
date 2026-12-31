@@ -5,12 +5,12 @@ Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain co
 - **Core isolation:** `core/` and `wasm/` declare `deps: []`, `caps: []`, `test_caps: []`.
 - **Minimal CLI & MCP authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]`. Zero `.Net`, zero `.Process`, zero `allow_ffi` (verified by `9/9` compile-time `service_wiring` leak controls).
 - **Zero-import WASM32 Incident Studio:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`0` host imports, strict CSP, zero external requests) — includes a **one-click 6-tool Demo Incident Case**, interactive clickable **SVG Kill-Chain Attack Graph** (`Tools -> Correlated Chains -> Entities`), **Entity Swimlane Timeline**, **Chain-of-Custody SHA-256 Manifest**, Global vs Entity-Scoped toggle, and direct offline **HTML Dossier** download.
-- **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v1.0.0` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier output, and `--fail-on` CI gating.
-- **Verification (`v1.0.0`):** `blood check`, `blood lint` (`0/0/0`), `12/12` uncached tests, `--seeds 25` fuzzing, `9/9` compile-time capability leak controls, `5/5` formal state-machine models with mutant proofs, `14/14` stdio MCP `2026-07-28` checks (`8` tools), reproducible dual `wasm32-unknown-unknown` build, and `6/6` Node.js `wasm32` runtime tests.
+- **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v1.1.0` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier output, and `--fail-on` CI gating.
+- **Verification (`v1.1.0`):** `blood check`, `blood lint` (`0/0/0`), `13/13` uncached tests, `--seeds 25` fuzzing, `9/9` compile-time capability leak controls, `5/5` formal state-machine models with mutant proofs, `14/14` stdio MCP `2026-07-28` checks (`8` tools), reproducible dual `wasm32-unknown-unknown` build, and `6/6` Node.js `wasm32` runtime tests.
 
 > **Note:** Chain-of-custody SHA-256 digests use pre-alpha Blood `std.crypto.sha256` for provenance and change detection, not cryptographic compliance certification.
 
-## Correlation Rules (`HUNT-CORR-001..026`)
+## Correlation Rules (`HUNT-CORR-001..028`)
 
 - `HUNT-CORR-001` — Execution + Network C2 Beaconing Chain (`Critical`)
 - `HUNT-CORR-002` — Credential Theft + Cleartext Exposure / Exfiltration (`Critical`)
@@ -38,6 +38,8 @@ Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain co
 - `HUNT-CORR-024` — ELF `SHT_GNU_HASH` / Mach-O Upward-Lazy Dylib / Binary Hardening Gap + Loader Chain (`High`)
 - `HUNT-CORR-025` — Static Binary Taint Flow + Runtime Execution / Persistence / C2 Chain (`Critical`)
 - `HUNT-CORR-026` — OT / Container / Datastore Exposure + Supply-Chain or Cloud Secret Compromise (`Critical`)
+- `HUNT-CORR-027` — WinRM / DCOM Lateral Movement + Hive Dump or Cleartext Management Chain (`Critical`)
+- `HUNT-CORR-028` — Exposed Elasticsearch / Cleartext K8s API + Binary Hijack or Secret Compromise (`Critical`)
 
 ## Supported Inputs
 
@@ -61,7 +63,7 @@ blood-hunt mcp
 ## GitHub Action
 
 ```yaml
-- uses: h4-labs/blood-hunt@v1.0.0
+- uses: h4-labs/blood-hunt@v1.1.0
   with:
     paths: "sbom.sarif evtx.json pcap.json yara.json"
     scope: entity
