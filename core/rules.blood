@@ -1,4 +1,4 @@
-// 10 cross-domain kill-chain correlation rules (HUNT-CORR-001..010) (deps: [], caps: []).
+// 26 cross-domain kill-chain correlation rules (HUNT-CORR-001..026) (deps: [], caps: []).
 
 pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
     [
@@ -155,6 +155,34 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             tags: ["kill-chain", "ci-cd", "attack.privilege-escalation", "attack.persistence", "attack.t1134.001", "attack.t1546.003", "attack.t1552.001"]
             description: "Combines named-pipe impersonation (`BYARA-045`), GitHub Actions OIDC/runner token harvesting (`BYARA-047`), or WMI event-subscription persistence (`BYARA-048`) with credential, C2, or exfiltration telemetry."
             remediation: "Rotate runner/OIDC and privileged tokens, inspect `root\\subscription` WMI filters/consumers, audit `SeImpersonatePrivilege`, and block C2 destinations."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-023", title: "AI-Agent / MCP Guard Violation + Supply-Chain Hook or Secret Leak Chain"
+            severity: .Critical
+            tags: ["kill-chain", "ai-agent", "mcp", "supply-chain", "attack.credential-access", "attack.t1552"]
+            description: "Combines `agenttap`/`agentir` runtime MCP/DLP violations or `bundletrace` AI-hook/credential-store findings (`BT-SC-SCRIPT-003`/`004`) with credential access, secret exposure, or runtime execution/C2."
+            remediation: "Audit `.mcp.json`, agent hook directories, and workspace rules; rotate exposed SaaS/AI tokens; enforce pinned read-only MCP configs and egress controls."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-024", title: "ELF SHT_GNU_HASH / Mach-O Upward-Lazy Dylib / Binary Hardening Gap + Loader Chain"
+            severity: .High
+            tags: ["kill-chain", "binary", "supply-chain", "attack.persistence", "attack.t1574.006", "cwe-427"]
+            description: "Combines `bloodray` `BRAY031` (`SHT_GNU_HASH` / `LC_LOAD_UPWARD_DYLIB` / `LC_LAZY_LOAD_DYLIB`) or `blood-sbom` `BSBOM-BIN-008`/`009` (`DYNAMIC_BASE` without `.reloc`, traversal `.gnu_debuglink`) with loader flags, defense evasion, or runtime execution."
+            remediation: "Verify dylib search paths and symbol tables, rebuild PE images with `.reloc`, strip untrusted `.gnu_debuglink` references, and inspect runtime loader telemetry."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-025", title: "Static Binary Taint Flow + Runtime Execution / Persistence / C2 Chain"
+            severity: .Critical
+            tags: ["kill-chain", "binary", "taint", "attack.execution", "attack.command-and-control", "cwe-78", "cwe-134"]
+            description: "Combines `bloodray` CFG-aware taint findings (`CWE-78/134/120/427/190/94`) with endpoint execution, persistence, or network C2 telemetry."
+            remediation: "Correlate tainted binary entrypoints against active host process trees and network destinations, quarantine vulnerable builds, and patch source-to-sink paths."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-026", title: "OT / Container / Datastore Exposure + Supply-Chain or Cloud Secret Compromise"
+            severity: .Critical
+            tags: ["kill-chain", "ot", "container", "supply-chain", "cloud", "attack.initial-access", "attack.t1190"]
+            description: "Links exposed OT/container/datastore wire services (`PCAP-SEC-022..027`) with cloud/CI secret exposure, vulnerable/drifted supply-chain components, or AI-agent config tampering."
+            remediation: "Isolate exposed services behind mutual TLS and network segmentation, rotate leaked CI/cloud tokens, and rebuild workloads from pinned verified lockfiles."
         },
     ]
 }

@@ -74,3 +74,23 @@ pub fn check_entity_scope_isolation(enforce: bool) -> ModelResult {
     }
     ModelResult { states_checked: states, violated: violated }
 }
+
+// Verifies canonical custody digest sorting produces identical hashes across input permutations.
+pub fn check_custody_order_invariance(enforce: bool) -> ModelResult {
+    let states: u64 = 0u64
+    let violated = false
+    let pairs: [[str; 2]; 2] = [["a.json|11", "b.json|22"], ["b.json|22", "a.json|11"]]
+    let baseline = "a.json|11\nb.json|22"
+    for p in pairs {
+        states += 1u64
+        let joined = if enforce {
+            if p[0] <= p[1] { "${p[0]}\n${p[1]}" } else { "${p[1]}\n${p[0]}" }
+        } else {
+            "${p[0]}\n${p[1]}"
+        }
+        if joined != baseline {
+            violated = true
+        }
+    }
+    ModelResult { states_checked: states, violated: violated }
+}

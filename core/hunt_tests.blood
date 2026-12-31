@@ -261,3 +261,43 @@ test "HUNT-CORR-020..022 correlate kernel/audit, datastore/NTP, and impersonatio
     assert has_corr(correlate_findings_scoped(fs, ws, "global", []), "HUNT-CORR-021")
     assert !has_corr(correlate_findings_scoped(fs, ws, "entity", []), "HUNT-CORR-021")
 }
+
+test "HUNT-CORR-023..026 ingest bloodray, bundletrace, agenttap OCSF, custody, and HTML escape" {
+    let f_a: Vec<HuntFinding> = []; let w_a: Vec<str> = []; let d_a: Vec<EvidenceDigest> = []
+    let bray = std.bytes.of_str("{\"schema\":\"bloodray-dossier/v1\",\"path\":\"api-1.elf\",\"findings\":[{\"rule_id\":\"BRAY031\",\"severity\":\"high\",\"message\":\"SHT_GNU_HASH <script>alert(1)</script>\"},{\"rule_id\":\"BRAY-TAINT-001\",\"severity\":\"critical\",\"message\":\"CWE-78 taint\"}]}")
+    let bt = std.bytes.of_str("{\"schema\":\"bundletrace-report/v1\",\"target\":\"api-1\",\"findings\":[{\"rule_id\":\"BT-SC-SCRIPT-004\",\"severity\":\"high\",\"message\":\"agent hook\"}]}")
+    let at = std.bytes.of_str("{\"class_uid\":2004,\"metadata\":{\"product\":{\"name\":\"agenttap\"}},\"target\":\"api-1\",\"finding_id\":\"DLP-SAAS-001\",\"severity\":\"critical\",\"time_dt\":\"2026-12-31T10:00:00Z\",\"message\":\"redacted token\"}")
+    let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"api-1.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-024\",\"severity\":\"critical\",\"src_ip\":\"API-1\",\"message\":\"docker 2375\"},{\"rule_id\":\"PCAP-SEC-004\",\"severity\":\"high\",\"src_ip\":\"API-1\",\"message\":\"beacon\"}]}")
+    let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"api-1.evtx\",\"anomalies\":[{\"rule_id\":\"EVTX-TAMPER-001\",\"severity\":\"high\",\"computer\":\"API-1\",\"message\":\"cleared\"}]}")
+
+    ingest_artifact_with_digest(bray.view_of(), "bray.json", mut f_a, mut w_a, mut d_a)
+    ingest_artifact_with_digest(bt.view_of(), "bt.json", mut f_a, mut w_a, mut d_a)
+    ingest_artifact_with_digest(at.view_of(), "at.json", mut f_a, mut w_a, mut d_a)
+    ingest_artifact_with_digest(pcap.view_of(), "pcap.json", mut f_a, mut w_a, mut d_a)
+    ingest_artifact_with_digest(evtx.view_of(), "evtx.json", mut f_a, mut w_a, mut d_a)
+
+    let rep_a = correlate_findings_with_custody(f_a, w_a, "global", [], d_a)
+    assert has_corr(rep_a, "HUNT-CORR-023")
+    assert has_corr(rep_a, "HUNT-CORR-024")
+    assert has_corr(rep_a, "HUNT-CORR-025")
+    assert has_corr(rep_a, "HUNT-CORR-026")
+    assert rep_a.evidence_digests.len() == 5u64
+    assert rep_a.bundle_sha256.len() == 64u64
+
+    // Reverse ingestion order must produce the exact same bundle_sha256
+    let f_b: Vec<HuntFinding> = []; let w_b: Vec<str> = []; let d_b: Vec<EvidenceDigest> = []
+    ingest_artifact_with_digest(evtx.view_of(), "evtx.json", mut f_b, mut w_b, mut d_b)
+    ingest_artifact_with_digest(pcap.view_of(), "pcap.json", mut f_b, mut w_b, mut d_b)
+    ingest_artifact_with_digest(at.view_of(), "at.json", mut f_b, mut w_b, mut d_b)
+    ingest_artifact_with_digest(bt.view_of(), "bt.json", mut f_b, mut w_b, mut d_b)
+    ingest_artifact_with_digest(bray.view_of(), "bray.json", mut f_b, mut w_b, mut d_b)
+    let rep_b = correlate_findings_with_custody(f_b, w_b, "global", [], d_b)
+    assert rep_a.bundle_sha256 == rep_b.bundle_sha256
+
+    // HTML dossier must escape untrusted angle brackets and embed SVG attack graph
+    let html = emit_html(rep_a)
+    assert html.contains("<svg viewBox=")
+    assert !html.contains("<script>")
+    assert html_escape("<a\"'&>") == "&lt;a&quot;&#39;&amp;&gt;"
+    assert !check_custody_order_invariance(true).violated && check_custody_order_invariance(false).violated
+}

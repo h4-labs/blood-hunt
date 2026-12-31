@@ -1,0 +1,129 @@
+name: "blood-hunt"
+description: "Correlate multi-tool SARIF 2.1.0, OCSF 1.3, binary, supply-chain, AI-agent, EVTX, PCAP, and YARA reports into kill-chain alerts and SHA-256 chain-of-custody dossiers."
+author: "h4-labs"
+branding:
+  icon: "crosshair"
+  color: "red"
+
+inputs:
+  paths:
+    description: "Space-separated list of JSON/SARIF/OCSF report files to correlate"
+    required: true
+  version:
+    description: "blood-hunt release tag to download (SHA-256 verified)"
+    required: false
+    default: "v1.0.0"
+  scope:
+    description: "Correlation scope: global|entity"
+    required: false
+    default: "entity"
+  format:
+    description: "Primary output format: summary|json|sarif|md|mermaid|csv|html|custody"
+    required: false
+    default: "sarif"
+  output:
+    description: "Primary output file path"
+    required: false
+    default: "blood-hunt.sarif"
+  html-dossier:
+    description: "Optional path to write standalone offline HTML incident dossier"
+    required: false
+    default: ""
+  exclude-tool:
+    description: "Optional tool name to exclude from correlation"
+    required: false
+    default: ""
+  tag:
+    description: "Optional tag filter"
+    required: false
+    default: ""
+  min-severity:
+    description: "Optional minimum severity: info|low|medium|high|critical"
+    required: false
+    default: ""
+  fail-on:
+    description: "Optional severity gate: info|low|medium|high|critical"
+    required: false
+    default: ""
+  write-step-summary:
+    description: "Write Markdown kill-chain summary to GITHUB_STEP_SUMMARY"
+    required: false
+    default: "true"
+
+outputs:
+  report-path:
+    description: "Path to generated correlation report"
+    value: ${{ steps.run-hunt.outputs.report_path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install blood-hunt (SHA-256 verified)
+      shell: bash
+      env:
+        VER: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        OS=$(uname -s)
+        ARCH=$(uname -m)
+        case "$OS/$ARCH" in
+          Linux/x86_64)  TARGET="linux-x86_64" ;;
+          Linux/aarch64) TARGET="linux-arm64" ;;
+          Darwin/arm64)  TARGET="macos-arm64" ;;
+          *) echo "blood-hunt: unsupported runner $OS/$ARCH" >&2; exit 1 ;;
+        esac
+        ARCHIVE="blood-hunt-${VER}-${TARGET}.tar.gz"
+        BASE="https://github.com/h4-labs/blood-hunt/releases/download/${VER}"
+        TMP=$(mktemp -d)
+        curl -fsSL "$BASE/$ARCHIVE" -o "$TMP/$ARCHIVE"
+        curl -fsSL "$BASE/SHA256SUMS.txt" -o "$TMP/SHA256SUMS.txt"
+        (
+          cd "$TMP"
+          grep "  ${ARCHIVE}\$" SHA256SUMS.txt > check.sha256
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum -c check.sha256
+          else
+            shasum -a 256 -c check.sha256
+          fi
+          tar -xzf "$ARCHIVE"
+        )
+        mkdir -p "$HOME/.local/bin"
+        install -m 0755 "$TMP/blood-hunt" "$HOME/.local/bin/blood-hunt"
+        rm -rf "$TMP"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - id: run-hunt
+      name: Run blood-hunt
+      shell: bash
+      env:
+        HUNT_PATHS: ${{ inputs.paths }}
+        HUNT_SCOPE: ${{ inputs.scope }}
+        HUNT_FMT: ${{ inputs.format }}
+        HUNT_OUT: ${{ inputs.output }}
+        HUNT_HTML: ${{ inputs.html-dossier }}
+        EXCL_TOOL: ${{ inputs.exclude-tool }}
+        TAG_FILTER: ${{ inputs.tag }}
+        MIN_SEV: ${{ inputs.min-severity }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        WRITE_SUMMARY: ${{ inputs.write-step-summary }}
+      run: |
+        set -euo pipefail
+        read -r -a FILES <<< "$HUNT_PATHS"
+        COMMON=(correlate "${FILES[@]}" --scope "$HUNT_SCOPE")
+        [ -n "$EXCL_TOOL" ] && COMMON+=(--exclude-tool "$EXCL_TOOL")
+        [ -n "$TAG_FILTER" ] && COMMON+=(--tag "$TAG_FILTER")
+        [ -n "$MIN_SEV" ] && COMMON+=(--min-severity "$MIN_SEV")
+        if [ "$WRITE_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          "$HOME/.local/bin/blood-hunt" "${COMMON[@]}" --format md >> "$GITHUB_STEP_SUMMARY" || true
+        fi
+        if [ -n "$HUNT_HTML" ]; then
+          "$HOME/.local/bin/blood-hunt" "${COMMON[@]}" --format html > "$HUNT_HTML" || true
+        fi
+        ARGS=("${COMMON[@]}" --format "$HUNT_FMT")
+        [ -n "$FAIL_ON" ] && ARGS+=(--fail-on "$FAIL_ON")
+        echo "report_path=$HUNT_OUT" >> "$GITHUB_OUTPUT"
+        set +e
+        "$HOME/.local/bin/blood-hunt" "${ARGS[@]}" > "$HUNT_OUT"
+        RC=$?
+        set -e
+        exit $RC

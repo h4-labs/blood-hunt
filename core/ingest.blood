@@ -1,6 +1,68 @@
 // Pure-Blood universal artifact ingestor for blood-hunt (deps: [], caps: []).
-// Supports SARIF 2.1.0 (any tool incl. blood-sbom/evtx/pcap/yara/CodeQL/Semgrep)
-// and native blood-sbom/evtx/pcap/yara JSON reports.
+// Supports SARIF 2.1.0 (any tool incl. blood-sbom/bloodray/evtx/pcap/yara/CodeQL/Semgrep),
+// OCSF 1.3 (agenttap/agentir), and native JSON reports from blood-sbom, bloodray,
+// blood-evtx, blood-pcap, blood-yara, bundletrace, agentir, and agenttap.
+
+pub fn sha256_hex(bytes: [u8]) -> str {
+    let digest = std.crypto.sha256(bytes)
+    std.enc.hex_32(digest)
+}
+
+pub fn sha256_str_hex(s: str) -> str {
+    let bs = std.bytes.of_str(s)
+    sha256_hex(bs.view_of())
+}
+
+fn enrich_rule_tags(tool: str, rid: str, mut tags: Vec<str>) {
+    let r_up = std.text.ascii_upper_str(rid)
+    let t_low = std.text.ascii_lower_str(tool)
+    if r_up.starts_with("BRAY") || t_low == "bloodray" {
+        if !tags.contains("binary") { tags.push("binary") }
+        if r_up.starts_with("BRAY-TAINT") || r_up.contains("TAINT") {
+            if !tags.contains("taint") { tags.push("taint") }
+        }
+    }
+    if r_up == "BRAY031" {
+        if !tags.contains("attack.t1574.006") { tags.push("attack.t1574.006") }
+    }
+    if r_up == "BSBOM-BIN-008" || r_up == "BSBOM-BIN-009" {
+        if !tags.contains("binary") { tags.push("binary") }
+        if !tags.contains("supply-chain") { tags.push("supply-chain") }
+    }
+    if r_up.starts_with("BT-SC-") || r_up.starts_with("BT-AI-") || t_low == "bundletrace" {
+        if !tags.contains("supply-chain") { tags.push("supply-chain") }
+        if r_up.contains("SCRIPT-003") || r_up.contains("SCRIPT-004") || r_up.starts_with("BT-AI-") {
+            if !tags.contains("ai-agent") { tags.push("ai-agent") }
+        }
+    }
+    if r_up.starts_with("MCP-") || r_up.starts_with("DLP-") || r_up.starts_with("AGENTIR-") || t_low == "agenttap" || t_low == "agentir" {
+        if !tags.contains("ai-agent") { tags.push("ai-agent") }
+        if r_up.starts_with("MCP-") && !tags.contains("mcp") { tags.push("mcp") }
+        if (r_up.starts_with("DLP-") || r_up.contains("LEAK") || r_up.contains("CRED")) && !tags.contains("secret") {
+            tags.push("secret")
+            tags.push("attack.t1552")
+        }
+    }
+}
+
+fn pick_nonempty(primary: str, fallback: str) -> str {
+    if primary.len() > 0u64 { primary.clone() } else { fallback.clone() }
+}
+
+pub fn ingest_artifact_with_digest(raw: [u8], source_name: str, mut out: Vec<HuntFinding>, mut warnings: Vec<str>, mut digests: Vec<EvidenceDigest>) {
+    let before = out.len()
+    let digest = sha256_hex(raw)
+    ingest_artifact_json(raw, source_name, mut out, mut warnings)
+    let added = if out.len() >= before { out.len() - before } else { 0u64 }
+    let hint = if added > 0u64 { out[before].tool.clone() } else { "unknown" }
+    digests.push(EvidenceDigest {
+        source_file: source_name.clone()
+        bytes: raw.len()
+        sha256: digest
+        tool_hint: hint
+        findings_count: added
+    })
+}
 
 fn j_opt(cur: std.json.Cursor, name: str) -> Option<std.json.Cursor> {
     try { cur.opt_field(name)? } catch { std.json.Bad { .. } => .None }
@@ -185,6 +247,7 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                                 let fallback = try { rule_tag_map.get(rid.clone())? } catch { std.NotFound { .. } => [] }
                                 tags = fallback
                             }
+                            enrich_rule_tags(tool_name, rid, mut tags)
                             let ent_raw = if prop_entity.len() > 0u64 { prop_entity } else { loc_uri.clone() }
                             out.push(HuntFinding {
                                 tool: tool_name.clone()
@@ -282,6 +345,15 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                     else if rid == "PCAP-SEC-016" { tgs.push("attack.t1558.003"); tgs.push("attack.credential-access"); tgs.push("kerberos"); tgs.push("cwe-327") }
                     else if rid == "PCAP-SEC-017" { tgs.push("attack.t1552"); tgs.push("attack.credential-access"); tgs.push("cleartext"); tgs.push("secret"); tgs.push("ldap") }
                     else if rid == "PCAP-SEC-018" { tgs.push("attack.t1021.001"); tgs.push("attack.lateral-movement"); tgs.push("rdp"); tgs.push("cwe-319") }
+                    else if rid == "PCAP-SEC-019" { tgs.push("attack.t1040"); tgs.push("cleartext"); tgs.push("secret"); tgs.push("snmp") }
+                    else if rid == "PCAP-SEC-020" { tgs.push("attack.t1040"); tgs.push("cleartext"); tgs.push("secret"); tgs.push("mail") }
+                    else if rid == "PCAP-SEC-021" { tgs.push("attack.t1040"); tgs.push("cleartext"); tgs.push("secret"); tgs.push("telnet") }
+                    else if rid == "PCAP-SEC-022" { tgs.push("attack.t0855"); tgs.push("ot"); tgs.push("modbus") }
+                    else if rid == "PCAP-SEC-023" { tgs.push("attack.t1040"); tgs.push("cleartext"); tgs.push("iot"); tgs.push("mqtt") }
+                    else if rid == "PCAP-SEC-024" { tgs.push("attack.t1610"); tgs.push("container"); tgs.push("docker") }
+                    else if rid == "PCAP-SEC-025" { tgs.push("attack.t1190"); tgs.push("cleartext"); tgs.push("datastore"); tgs.push("memcached") }
+                    else if rid == "PCAP-SEC-026" { tgs.push("attack.t1190"); tgs.push("cleartext"); tgs.push("datastore"); tgs.push("mongodb") }
+                    else if rid == "PCAP-SEC-027" { tgs.push("attack.t1498.002"); tgs.push("ntp") }
                     out.push(HuntFinding {
                         tool: "blood-pcap"
                         source_file: source_name.clone()
@@ -409,6 +481,107 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                 }
             }
             .None => {}
+        }
+        return
+    }
+
+    // 6. bloodray dossier/audit JSON
+    if schema.starts_with("bloodray") {
+        let tgt = j_str(root, "path")
+        let tgt_val = if tgt.len() > 0u64 { tgt } else { let n = j_str(root, "target"); if n.len() > 0u64 { n } else { source_name.clone() } }
+        let tgt_ent = normalize_entity(tgt_val)
+        let arr_opt: Option<std.json.Cursor> = match j_opt(root, "findings") { .Some(x) => .Some(x), .None => j_opt(root, "taint_findings") }
+        match arr_opt {
+            .Some(fc) => {
+                let fcur = fc
+                loop (fi: u64 = 0u64) {
+                    if fi >= MAX_FINDINGS || out.len() >= MAX_FINDINGS { break }
+                    let f = match j_next_elem(mut fcur) { .Some(x) => x, .None => break }
+                    let rid = j_str(f, "rule_id")
+                    let rid_v = if rid.len() > 0u64 { rid } else { j_str(f, "id") }
+                    let tgs: Vec<str> = ["binary"]
+                    enrich_rule_tags("bloodray", rid_v, mut tgs)
+                    out.push(HuntFinding {
+                        tool: "bloodray"
+                        source_file: source_name.clone()
+                        rule_id: rid_v
+                        severity: parse_severity(j_str(f, "severity"))
+                        artifact: tgt_val.clone()
+                        entity: tgt_ent.clone()
+                        timestamp: j_str(f, "timestamp")
+                        message: j_str(f, "message")
+                        tags: tgs
+                    })
+                    continue(fi + 1u64)
+                }
+            }
+            .None => {}
+        }
+        return
+    }
+
+    // 7. bundletrace / agentir / agenttap JSON reports & OCSF 1.3 events
+    if schema.starts_with("bundletrace") || schema.starts_with("agentir") || schema.starts_with("agenttap") || j_opt(root, "class_uid").is_some() {
+        let inferred = if schema.starts_with("bundletrace") { "bundletrace" }
+            else if schema.starts_with("agentir") { "agentir" }
+            else if schema.starts_with("agenttap") { "agenttap" }
+            else {
+                let prod = match j_opt(root, "metadata") {
+                    .Some(mc) => match j_opt(mc, "product") { .Some(pc) => j_str(pc, "name"), .None => "" }
+                    .None => ""
+                }
+                if prod.len() > 0u64 { prod } else { "agenttap" }
+            }
+        let tgt = j_str(root, "target")
+        let tgt_val = if tgt.len() > 0u64 { tgt } else { source_name.clone() }
+        let tgt_ent = normalize_entity(tgt_val)
+        match j_opt(root, "findings") {
+            .Some(fc) => {
+                let fcur = fc
+                loop (fi: u64 = 0u64) {
+                    if fi >= MAX_FINDINGS || out.len() >= MAX_FINDINGS { break }
+                    let f = match j_next_elem(mut fcur) { .Some(x) => x, .None => break }
+                    let rid = j_str(f, "rule_id")
+                    let rid_v = if rid.len() > 0u64 { rid } else { j_str(f, "id") }
+                    let f_path = j_str(f, "path")
+                    let art_v = pick_nonempty(f_path, tgt_val)
+                    let tgs = j_str_array(f, "tags")
+                    enrich_rule_tags(inferred, rid_v, mut tgs)
+                    out.push(HuntFinding {
+                        tool: inferred.clone()
+                        source_file: source_name.clone()
+                        rule_id: rid_v
+                        severity: parse_severity(j_str(f, "severity"))
+                        artifact: art_v.clone()
+                        entity: normalize_entity(art_v)
+                        timestamp: j_str(f, "timestamp")
+                        message: j_str(f, "message")
+                        tags: tgs
+                    })
+                    continue(fi + 1u64)
+                }
+            }
+            .None => {
+                // Single OCSF event object
+                let rid = j_str(root, "finding_id")
+                let rid_v = if rid.len() > 0u64 { rid } else { j_str(root, "rule_id") }
+                let msg = j_str(root, "message")
+                let tgs: Vec<str> = ["ai-agent"]
+                enrich_rule_tags(inferred, rid_v, mut tgs)
+                if rid_v.len() > 0u64 || msg.len() > 0u64 {
+                    out.push(HuntFinding {
+                        tool: inferred
+                        source_file: source_name.clone()
+                        rule_id: if rid_v.len() > 0u64 { rid_v } else { "OCSF-EVENT" }
+                        severity: parse_severity(j_str(root, "severity"))
+                        artifact: tgt_val
+                        entity: tgt_ent
+                        timestamp: j_str(root, "time_dt")
+                        message: msg
+                        tags: tgs
+                    })
+                }
+            }
         }
         return
     }
