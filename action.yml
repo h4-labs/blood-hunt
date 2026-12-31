@@ -12,7 +12,7 @@ inputs:
   version:
     description: "blood-hunt release tag to download (SHA-256 verified)"
     required: false
-    default: "v1.1.0"
+    default: "v1.2.0"
   scope:
     description: "Correlation scope: global|entity"
     required: false

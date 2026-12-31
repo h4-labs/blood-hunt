@@ -240,7 +240,7 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             push_unique_str(mut agent_mcp_tools, f.tool)
             push_unique_str(mut agent_mcp_ents, f.entity)
         }
-        if f.rule_id == "BRAY031" || f.rule_id == "BRAY032" || f.rule_id == "BSBOM-BIN-008" || f.rule_id == "BSBOM-BIN-009" || f.rule_id == "BSBOM-BIN-010" || f.rule_id == "BSBOM-BIN-011" {
+        if f.rule_id == "BRAY031" || f.rule_id == "BRAY032" || f.rule_id == "BSBOM-BIN-008" || f.rule_id == "BSBOM-BIN-009" || f.rule_id == "BSBOM-BIN-010" || f.rule_id == "BSBOM-BIN-011" || f.rule_id == "BYARA-052" {
             if gnu_dylib_ev.len() < 8u64 { push_unique_str(mut gnu_dylib_ev, lbl) }
             push_unique_str(mut gnu_dylib_tools, f.tool)
             push_unique_str(mut gnu_dylib_ents, f.entity)
@@ -250,12 +250,12 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             push_unique_str(mut taint_tools, f.tool)
             push_unique_str(mut taint_ents, f.entity)
         }
-        if f.rule_id == "EVTX-CORR-014" || f.rule_id == "EVTX-CORR-015" || f.rule_id == "PCAP-SEC-028" {
+        if f.rule_id == "EVTX-CORR-014" || f.rule_id == "EVTX-CORR-015" || f.rule_id == "PCAP-SEC-028" || f.rule_id == "BYARA-049" || f.rule_id == "BYARA-050" {
             if winrm_hive_ev.len() < 8u64 { push_unique_str(mut winrm_hive_ev, lbl) }
             push_unique_str(mut winrm_hive_tools, f.tool)
             push_unique_str(mut winrm_hive_ents, f.entity)
         }
-        if f.rule_id == "PCAP-SEC-029" || f.rule_id == "PCAP-SEC-030" {
+        if f.rule_id == "PCAP-SEC-029" || f.rule_id == "PCAP-SEC-030" || f.rule_id == "BYARA-051" {
             if es_k8s_ev.len() < 8u64 { push_unique_str(mut es_k8s_ev, lbl) }
             push_unique_str(mut es_k8s_tools, f.tool)
             push_unique_str(mut es_k8s_ents, f.entity)
