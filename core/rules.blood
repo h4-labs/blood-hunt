@@ -86,6 +86,20 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             description: "Combines a bloodray-flagged CLR/.NET mixed-mode native assembly (`BRAY023`/`CAPA023`/`attack.t1620`) with defense evasion, tamper, or execution telemetry."
             remediation: "Isolate the host, extract and statically inspect both managed IL and unmanaged native code paths, and review process-injection or log-tamper alerts."
         },
+        CorrRuleDoc {
+            id: "HUNT-CORR-013", title: "LSASS / AI-Agent Credential Access + Cleartext or C2 Wire Chain"
+            severity: .Critical
+            tags: ["kill-chain", "credential-access", "attack.credential-access", "attack.t1003.001", "attack.t1552"]
+            description: "Combines LSASS handle access + outbound network (`EVTX-CORR-009`) or AI-agent credential-store targeting (`BYARA-038`) with legacy cleartext protocols (`PCAP-SEC-019..021`), C2, or exfiltration alerts."
+            remediation: "Contain the host, rotate exposed domain and AI-agent tokens immediately, disable SNMPv1/v2c, Telnet, and cleartext POP3/IMAP auth, and capture memory/network evidence."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-014", title: "High-Entropy RT_RCDATA / Reflective .NET + Persistence or Execution Chain"
+            severity: .Critical
+            tags: ["kill-chain", "payload", "attack.defense-evasion", "attack.persistence", "attack.t1027.009", "attack.t1053.005"]
+            description: "Combines a bloodray high-entropy PE `RT_RCDATA` embedded payload (`BRAY027`/`CAPA027`) or reflective `.NET` loader (`BYARA-040`) with scheduled-task persistence (`EVTX-CORR-008`), service creation (`EVTX-CORR-003`), or execution telemetry."
+            remediation: "Quarantine the binary, carve and inspect the embedded resource or in-memory assembly, audit scheduled tasks and services, and review child process trees."
+        },
     ]
 }
 

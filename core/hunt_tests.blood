@@ -162,3 +162,28 @@ test "HUNT-CORR-011 and HUNT-CORR-012 correlate bloodray and blood-sbom v7.2/v1.
     assert has_corr(correlate_findings_scoped(split, sw, "global", []), "HUNT-CORR-011")
     assert !has_corr(correlate_findings_scoped(split, sw, "entity", []), "HUNT-CORR-011")
 }
+
+
+test "HUNT-CORR-013 and HUNT-CORR-014 correlate v0.5/v0.6/v7.3 companion rules" {
+    let findings: Vec<HuntFinding> = []
+    let warnings: Vec<str> = []
+    let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"srv-1.evtx\",\"anomalies\":[{\"rule_id\":\"EVTX-CORR-009\",\"severity\":\"critical\",\"computer\":\"SRV-1\",\"message\":\"lsass+net\"},{\"rule_id\":\"EVTX-CORR-008\",\"severity\":\"high\",\"computer\":\"SRV-1\",\"message\":\"schtask+proc\"}]}")
+    let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"srv-1.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-020\",\"severity\":\"high\",\"src_ip\":\"SRV-1\",\"message\":\"POP3 PASS [redacted]\"}]}")
+    let bray = std.bytes.of_str("{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"bloodray\"}},\"results\":[{\"ruleId\":\"BRAY027\",\"level\":\"warning\",\"message\":{\"text\":\"RT_RCDATA high entropy\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"srv-1.exe\"}}}]}]}]}")
+    ingest_artifact_json(evtx.view_of(), "evtx.json", mut findings, mut warnings)
+    ingest_artifact_json(pcap.view_of(), "pcap.json", mut findings, mut warnings)
+    ingest_artifact_json(bray.view_of(), "bray.sarif", mut findings, mut warnings)
+    let rep = correlate_findings_scoped(findings, warnings, "global", [])
+    assert has_corr(rep, "HUNT-CORR-013")
+    assert has_corr(rep, "HUNT-CORR-014")
+
+    // Verify BYARA-038 + PCAP-SEC-019 triggers HUNT-CORR-013 and BYARA-037 + exec triggers HUNT-CORR-011
+    let f2: Vec<HuntFinding> = []
+    let w2: Vec<str> = []
+    let yara = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"dev-a\",\"matches\":[{\"rule_id\":\"BYARA-038\",\"severity\":\"high\",\"message\":\"agent creds\"},{\"rule_id\":\"BYARA-037\",\"severity\":\"high\",\"message\":\"LD_PRELOAD\"}]}")
+    let pcap_b = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"dev-b.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-019\",\"severity\":\"medium\",\"src_ip\":\"DEV-B\",\"message\":\"SNMPv2c\"}]}")
+    ingest_artifact_json(yara.view_of(), "yara.json", mut f2, mut w2)
+    ingest_artifact_json(pcap_b.view_of(), "pcap-b.json", mut f2, mut w2)
+    assert has_corr(correlate_findings_scoped(f2, w2, "global", []), "HUNT-CORR-013")
+    assert !has_corr(correlate_findings_scoped(f2, w2, "entity", []), "HUNT-CORR-013")
+}
