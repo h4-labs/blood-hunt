@@ -72,6 +72,20 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             description: "Combines CI/CD, Kubernetes, or cloud credential exposure indicators with outbound C2 or cleartext exfiltration telemetry."
             remediation: "Rotate cloud/CI credentials and K8s service-account tokens, revoke exposed sessions, audit egress logs, and enforce least-privilege secrets."
         },
+        CorrRuleDoc {
+            id: "HUNT-CORR-011", title: "Binary Loader Hijack / Opaque Payload + Execution or C2 Chain"
+            severity: .Critical
+            tags: ["kill-chain", "binary", "supply-chain", "attack.persistence", "attack.defense-evasion", "attack.t1574.006", "attack.t1027"]
+            description: "Combines bloodray/blood-sbom dynamic loader flags (`DT_FLAGS_1` `DF_1_INITFIRST`/`DF_1_INTERPOSE`), pre-entry constructors, weak/re-exported dylibs, or encrypted Mach-O payloads with runtime execution or C2 telemetry."
+            remediation: "Verify integrity and provenance of flagged native binaries, audit pre-entry constructors and interposition flags, and inspect host execution and egress logs."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-012", title: "CLR/.NET Mixed-Mode Assembly + Defense Evasion or Execution Chain"
+            severity: .High
+            tags: ["kill-chain", "binary", "dotnet", "attack.defense-evasion", "attack.t1620"]
+            description: "Combines a bloodray-flagged CLR/.NET mixed-mode native assembly (`BRAY023`/`CAPA023`/`attack.t1620`) with defense evasion, tamper, or execution telemetry."
+            remediation: "Isolate the host, extract and statically inspect both managed IL and unmanaged native code paths, and review process-injection or log-tamper alerts."
+        },
     ]
 }
 

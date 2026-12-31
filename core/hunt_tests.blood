@@ -137,3 +137,28 @@ test "latest_4tool_v024_ci_cloud_secret_exfil_chain" {
     assert has_corr(correlate_findings_scoped(split, sw, "global", []), "HUNT-CORR-010")
     assert !has_corr(correlate_findings_scoped(split, sw, "entity", []), "HUNT-CORR-010")
 }
+
+
+test "HUNT-CORR-011 and HUNT-CORR-012 correlate bloodray and blood-sbom v7.2/v1.0 rules with runtime signals" {
+    let findings: Vec<HuntFinding> = []
+    let warnings: Vec<str> = []
+    let bray = std.bytes.of_str("{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"bloodray\"}},\"results\":[{\"ruleId\":\"BRAY025\",\"level\":\"warning\",\"message\":{\"text\":\"DF_1_INTERPOSE\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"host-x.so\"}}}]},{\"ruleId\":\"BRAY023\",\"level\":\"warning\",\"message\":{\"text\":\"CLR mixed-mode\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"host-x.dll\"}}}]}]}]}")
+    let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"host-x.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-004\",\"severity\":\"high\",\"src_ip\":\"HOST-X\",\"message\":\"beacon\"}]}")
+    let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"host-x.evtx\",\"anomalies\":[{\"rule_id\":\"EVTX-TAMPER-001\",\"severity\":\"high\",\"computer\":\"HOST-X\",\"message\":\"cleared\"}]}")
+    ingest_artifact_json(bray.view_of(), "bray.sarif", mut findings, mut warnings)
+    ingest_artifact_json(pcap.view_of(), "pcap.json", mut findings, mut warnings)
+    ingest_artifact_json(evtx.view_of(), "evtx.json", mut findings, mut warnings)
+    let rep = correlate_findings_scoped(findings, warnings, "global", [])
+    assert has_corr(rep, "HUNT-CORR-011")
+    assert has_corr(rep, "HUNT-CORR-012")
+
+    // Disjoint hosts must not fire HUNT-CORR-011 under entity scope
+    let split: Vec<HuntFinding> = []
+    let sw: Vec<str> = []
+    let bsbom = std.bytes.of_str("{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"blood-sbom\"}},\"results\":[{\"ruleId\":\"BSBOM-BIN-005\",\"level\":\"warning\",\"message\":{\"text\":\"encrypted macho\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"host-a.macho\"}}}]}]}]}")
+    let pcap_b = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"host-b.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-004\",\"severity\":\"high\",\"src_ip\":\"HOST-B\",\"message\":\"beacon\"}]}")
+    ingest_artifact_json(bsbom.view_of(), "bsbom.sarif", mut split, mut sw)
+    ingest_artifact_json(pcap_b.view_of(), "pcap-b.json", mut split, mut sw)
+    assert has_corr(correlate_findings_scoped(split, sw, "global", []), "HUNT-CORR-011")
+    assert !has_corr(correlate_findings_scoped(split, sw, "entity", []), "HUNT-CORR-011")
+}
