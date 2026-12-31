@@ -1,13 +1,16 @@
 # blood-hunt
 
-Zero-authority cross-domain DFIR and AppSec correlation engine in pure **Blood `0.0.28`**. Unifies **SARIF 2.1.0** reports (from any scanner) plus native JSON reports from `blood-sbom`, `blood-evtx`, `blood-pcap`, and `blood-yara` into correlated kill-chain alerts, entity-scoped host isolation, chronologically sorted ISO-8601 timelines, deterministic risk scores (`0–100`, Grade `A–F`), Mermaid diagrams, CWE-1236 safe CSV, Markdown briefs, and SARIF 2.1.0 (`properties.tags`, `properties.confidence`, `properties.tools`, `properties.entities`).
+Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain correlation platform in pure **Blood `0.0.28`**. Unifies **SARIF 2.1.0**, **OCSF 1.3**, and native JSON reports from `blood-sbom`, `bloodray`, `blood-evtx`, `blood-pcap`, `blood-yara`, `bundletrace`, `agentir`, and `agenttap` into correlated kill-chain alerts, entity-scoped host isolation, chronologically sorted ISO-8601 timelines, deterministic risk scores (`0–100`, Grade `A–F`), SHA-256 chain-of-custody evidence manifests, standalone zero-script SVG HTML incident dossiers, Mermaid diagrams, CWE-1236 safe CSV, Markdown briefs, and SARIF 2.1.0.
 
 - **Core isolation:** `core/` and `wasm/` declare `deps: []`, `caps: []`, `test_caps: []`.
-- **Minimal CLI authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]`.
-- **Zero-import WASM32:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`325,782 B`, SHA-256 `1f7d48cb437b26eb98ac834c89ff40a87da1d59fdd2240457f6ca3ffdde0e2a0`) — drop multiple `.json`/`.sarif` reports (incl. `blood-sbom v0.9.1`, `blood-evtx v0.5.0` `EVTX-CORR-001..007`, `blood-pcap v0.5.0` `PCAP-SEC-001..018`, and `blood-yara v0.4.0` `BYARA-001..036`) and switch between Global and Entity-Scoped correlation directly in your browser.
-- **Verification:** `blood check`, `blood lint` (`0` findings), `6/6` tests, `--fuzz 2s` (`10,568` cases / `392` edges), `9/9` compile-time capability leak controls, `4/4` formal state-machine models with mutant proofs, and `13/13` stdio MCP checks.
+- **Minimal CLI & MCP authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]`. Zero `.Net`, zero `.Process`, zero `allow_ffi` (verified by `9/9` compile-time `service_wiring` leak controls).
+- **Zero-import WASM32 Incident Studio:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`0` host imports, strict CSP, zero external requests) — includes a **one-click 6-tool Demo Incident Case**, interactive clickable **SVG Kill-Chain Attack Graph** (`Tools -> Correlated Chains -> Entities`), **Entity Swimlane Timeline**, **Chain-of-Custody SHA-256 Manifest**, Global vs Entity-Scoped toggle, and direct offline **HTML Dossier** download.
+- **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v1.0.0` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier output, and `--fail-on` CI gating.
+- **Verification (`v1.0.0`):** `blood check`, `blood lint` (`0/0/0`), `12/12` uncached tests, `--seeds 25` fuzzing, `9/9` compile-time capability leak controls, `5/5` formal state-machine models with mutant proofs, `14/14` stdio MCP `2026-07-28` checks (`8` tools), reproducible dual `wasm32-unknown-unknown` build, and `6/6` Node.js `wasm32` runtime tests.
 
-## Correlation Rules (`HUNT-CORR-001..022`)
+> **Note:** Chain-of-custody SHA-256 digests use pre-alpha Blood `std.crypto.sha256` for provenance and change detection, not cryptographic compliance certification.
+
+## Correlation Rules (`HUNT-CORR-001..026`)
 
 - `HUNT-CORR-001` — Execution + Network C2 Beaconing Chain (`Critical`)
 - `HUNT-CORR-002` — Credential Theft + Cleartext Exposure / Exfiltration (`Critical`)
@@ -31,18 +34,46 @@ Zero-authority cross-domain DFIR and AppSec correlation engine in pure **Blood `
 - `HUNT-CORR-020` — Kernel Driver / Fileless Exec + Audit-Policy or Defense Evasion Chain (`Critical`)
 - `HUNT-CORR-021` — Unauthenticated Memcached / MongoDB / NTP Control + C2 or Exfiltration Chain (`High`)
 - `HUNT-CORR-022` — Token Impersonation / WMI Persistence / GHA OIDC Theft + Credential or C2 Chain (`Critical`)
+- `HUNT-CORR-023` — AI-Agent / MCP Guard Violation + Supply-Chain Hook or Secret Leak Chain (`Critical`)
+- `HUNT-CORR-024` — ELF `SHT_GNU_HASH` / Mach-O Upward-Lazy Dylib / Binary Hardening Gap + Loader Chain (`High`)
+- `HUNT-CORR-025` — Static Binary Taint Flow + Runtime Execution / Persistence / C2 Chain (`Critical`)
+- `HUNT-CORR-026` — OT / Container / Datastore Exposure + Supply-Chain or Cloud Secret Compromise (`Critical`)
+
+## Supported Inputs
+
+- **OASIS SARIF 2.1.0** (any scanner, incl. `blood-sbom`, `bloodray`, `blood-evtx`, `blood-pcap`, `blood-yara`, CodeQL, Semgrep)
+- **OCSF 1.3** (`agenttap`, `agentir`)
+- **Native JSON schemas:** `blood-sbom-snapshot/v1`, `bloodray-dossier/v1`, `bloodray-audit/v1`, `blood-evtx-report/v1`, `blood-pcap-report/v1` (with full `PCAP-SEC-001..027` enrichment), `blood-yara-report/v1`, `bundletrace-report/v1`, `agentir-*`, `agenttap-*`
 
 ## Quick Start
 
 ```bash
-blood-hunt correlate sbom.sarif evtx.json pcap.json yara.json --format summary
-blood-hunt correlate evtx.json pcap.json yara.json --scope entity --format json
+blood-hunt correlate sbom.sarif binary.json evtx.json pcap.json yara.json agent.json --scope entity --format html > dossier.html
+blood-hunt correlate evtx.json pcap.json yara.json --scope entity --format custody
 blood-hunt correlate evtx.json pcap.json --exclude-tool blood-pcap --fail-on critical --format summary
 blood-hunt correlate sbom.sarif evtx.json pcap.json yara.json --tag kill-chain --format mermaid
+blood-hunt rules --format json
 blood-hunt tags --format json
 blood-hunt verify-models
 blood-hunt mcp
 ```
+
+## GitHub Action
+
+```yaml
+- uses: h4-labs/blood-hunt@v1.0.0
+  with:
+    paths: "sbom.sarif evtx.json pcap.json yara.json"
+    scope: entity
+    format: sarif
+    output: blood-hunt.sarif
+    html-dossier: incident-dossier.html
+    fail-on: critical
+```
+
+## Read-Only MCP Server (`2026-07-28`, 8 tools)
+
+`hunt_correlate`, `hunt_ingest_summary`, `hunt_custody`, `hunt_rules`, `hunt_tags`, `hunt_explain_rule`, `hunt_verify_models`, `hunt_mermaid`.
 
 ## License
 

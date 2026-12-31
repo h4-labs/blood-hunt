@@ -34,10 +34,10 @@ async function runCall(inputBytes, fmt) {
 }
 
 const rules = JSON.parse(await runCall(new Uint8Array(0), "rules"));
-assert.equal(rules.rules.length, 22);
+assert.equal(rules.rules.length, 26);
 const tags = JSON.parse(await runCall(new Uint8Array(0), "tags"));
 assert.ok(tags.tags.length >= 9);
-console.log(`PASS [2/5]: rules JSON (22 HUNT-CORR rules, ${tags.tags.length} tags)`);
+console.log(`PASS [2/6]: rules JSON (26 HUNT-CORR rules, ${tags.tags.length} tags)`);
 
 const bundle = [
   JSON.stringify({ schema: "blood-yara-report/v1", source: "host-a.bin", matches: [{ rule_id: "BYARA-001", rule_name: "Inject", severity: "critical", tags: ["attack.t1055"] }] }),
@@ -46,19 +46,28 @@ const bundle = [
 ].join("\x1e");
 const repGlobal = JSON.parse(await runCall(new TextEncoder().encode(bundle), "json"));
 assert.equal(repGlobal.schema, "blood-hunt-report/v1");
-assert.equal(repGlobal.version, "0.7.0");
+assert.equal(repGlobal.version, "1.0.0");
+assert.equal(repGlobal.bundle_sha256.length, 64);
+assert.equal(repGlobal.evidence_digests.length, 3);
 assert.ok(repGlobal.correlations.some((c) => c.rule_id === "HUNT-CORR-001"));
 assert.ok(repGlobal.correlations.some((c) => c.rule_id === "HUNT-CORR-009"));
 assert.equal(repGlobal.timeline.length, 2);
 assert.equal(repGlobal.timeline[0].timestamp, "2026-12-30T00:59:00Z");
-console.log(`PASS [3/5]: global 3-tool triad correlation + timeline (score=${repGlobal.risk_score}, grade=${repGlobal.risk_grade}, corr=${repGlobal.correlations.length})`);
+console.log(`PASS [3/6]: global 3-tool triad correlation + timeline + custody SHA-256 (score=${repGlobal.risk_score}, grade=${repGlobal.risk_grade}, corr=${repGlobal.correlations.length})`);
 
 const repEntity = JSON.parse(await runCall(new TextEncoder().encode(bundle), "json-entity"));
 assert.equal(repEntity.scope, "entity");
 assert.ok(!repEntity.correlations.some((c) => c.rule_id === "HUNT-CORR-001"), "disjoint hosts must not fire HUNT-CORR-001 under entity scope");
-console.log("PASS [4/5]: entity-scoped isolation verified inside 0-import wasm32");
+console.log("PASS [4/6]: entity-scoped isolation verified inside 0-import wasm32");
 
 const mmd = await runCall(new TextEncoder().encode(bundle), "mermaid");
 assert.ok(mmd.startsWith("flowchart LR"));
-console.log("PASS [5/5]: Mermaid kill-chain diagram emitted");
+console.log("PASS [5/6]: Mermaid kill-chain diagram emitted");
+
+const html = await runCall(new TextEncoder().encode(bundle), "html");
+assert.ok(html.includes("<svg viewBox=") && !html.includes("<script>") && html.includes(repGlobal.bundle_sha256));
+const custody = JSON.parse(await runCall(new TextEncoder().encode(bundle), "custody"));
+assert.equal(custody.schema, "blood-hunt-custody/v1");
+assert.equal(custody.bundle_sha256, repGlobal.bundle_sha256);
+console.log("PASS [6/6]: standalone HTML SVG dossier + custody manifest verified");
 console.log("ALL WASM32 NODE RUNTIME TESTS PASSED");

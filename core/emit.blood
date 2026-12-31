@@ -63,6 +63,9 @@ pub fn emit_summary(r: HuntReport) -> str {
     out.push_str("blood-hunt ${VERSION} | Scope: ${r.scope} | Risk: ${r.risk_score}/100 (Grade ${r.risk_grade})\n")
     let all_tools = std.text.join(r.tools_seen, ",")
     out.push_str("Ingested: findings=${r.total_findings} tools=${all_tools} correlations=${r.correlations.len()} timeline=${r.timeline.len()}\n")
+    if r.bundle_sha256.len() > 0u64 {
+        out.push_str("Custody SHA-256 (integrity digest): ${r.bundle_sha256} (${r.evidence_digests.len()} artifact(s))\n")
+    }
     for c in r.correlations {
         let ct = std.text.join(c.tools, ",")
         let ce = std.text.join(c.entities, ",")
@@ -84,6 +87,20 @@ pub fn emit_json(r: HuntReport) -> str {
     for i in 0u64..r.tools_seen.len() { if i > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, r.tools_seen[i]) }
     out.push_str("],\"excluded_tools\":[")
     for i in 0u64..r.excluded_tools.len() { if i > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, r.excluded_tools[i]) }
+    out.push_str("],\"bundle_sha256\":")
+    push_json_str(mut out, r.bundle_sha256)
+    out.push_str(",\"evidence_digests\":[")
+    for i in 0u64..r.evidence_digests.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let d = r.evidence_digests[i]
+        out.push_str("{\"source_file\":")
+        push_json_str(mut out, d.source_file)
+        out.push_str(",\"bytes\":${d.bytes},\"sha256\":")
+        push_json_str(mut out, d.sha256)
+        out.push_str(",\"tool_hint\":")
+        push_json_str(mut out, d.tool_hint)
+        out.push_str(",\"findings_count\":${d.findings_count}}")
+    }
     out.push_str("],\"correlations\":[")
     for i in 0u64..r.correlations.len() {
         if i > 0u64 { out.push_byte(44u8) }
@@ -213,7 +230,11 @@ pub fn emit_markdown(r: HuntReport) -> str {
     out.push_str("- **Scope:** `${r.scope}`\n")
     out.push_str("- **Risk Score:** `${r.risk_score}/100` (Grade `${r.risk_grade}`)\n")
     out.push_str("- **Findings Ingested:** `${r.total_findings}` across `${r.tools_seen.len()}` tool(s)\n")
-    out.push_str("- **Correlated Chains:** `${r.correlations.len()}`\n\n")
+    out.push_str("- **Correlated Chains:** `${r.correlations.len()}`\n")
+    if r.bundle_sha256.len() > 0u64 {
+        out.push_str("- **Chain-of-Custody SHA-256 (integrity digest):** `${r.bundle_sha256}`\n")
+    }
+    out.push_str("\n")
     if r.correlations.len() > 0u64 {
         out.push_str("| Rule | Severity | Confidence | Title | Tools | Entities | Evidence |\n|---|---|---|---|---|---|---|\n")
         for c in r.correlations {
@@ -296,5 +317,152 @@ pub fn emit_tags_summary(as_json: bool) -> str {
             out.push_str("${k}: ${c} rule(s)\n")
         }
     }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn html_escape(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 8u64)
+    let b = std.bytes.of_str(s)
+    for i in 0u64..b.len() {
+        let ch = b[i]
+        match ch {
+            38u8 => out.push_str("&amp;")
+            60u8 => out.push_str("&lt;")
+            62u8 => out.push_str("&gt;")
+            34u8 => out.push_str("&quot;")
+            39u8 => out.push_str("&#39;")
+            _ => out.push_byte(ch)
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_custody_json(r: HuntReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    out.push_str("{\"schema\":\"blood-hunt-custody/v1\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"note\":\"Integrity/provenance SHA-256 digest (pre-alpha std.crypto); not a cryptographic compliance certification.\"")
+    out.push_str(",\"bundle_sha256\":")
+    push_json_str(mut out, r.bundle_sha256)
+    out.push_str(",\"artifacts\":[")
+    for i in 0u64..r.evidence_digests.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let d = r.evidence_digests[i]
+        out.push_str("{\"source_file\":")
+        push_json_str(mut out, d.source_file)
+        out.push_str(",\"bytes\":${d.bytes},\"sha256\":")
+        push_json_str(mut out, d.sha256)
+        out.push_str(",\"tool_hint\":")
+        push_json_str(mut out, d.tool_hint)
+        out.push_str(",\"findings_count\":${d.findings_count}}")
+    }
+    out.push_str("]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn emit_kill_chain_svg(mut out: std.bytes.Bytes, r: HuntReport) {
+    let ents: Vec<str> = []
+    for c in r.correlations {
+        for e in c.entities {
+            let seen = for x in ents { if x == e { break true } } else { false }
+            if !seen && ents.len() < 12u64 { ents.push(e.clone()) }
+        }
+    }
+    let n_tools = r.tools_seen.len()
+    let n_corrs = if r.correlations.len() > 14u64 { 14u64 } else { r.correlations.len() }
+    let n_ents = ents.len()
+    let max_n = if n_tools > n_corrs { n_tools } else { n_corrs }
+    if n_ents > max_n { max_n = n_ents }
+    if max_n < 1u64 { max_n = 1u64 }
+    let svg_h = 64u64 + max_n * 42u64
+    out.push_str("<svg viewBox=\"0 0 960 ${svg_h}\" width=\"100%\" role=\"img\" aria-label=\"Kill-chain correlation graph\" style=\"background:#0d1117;border:1px solid #30363d;border-radius:8px;margin:10px 0\">")
+    out.push_str("<text x=\"90\" y=\"24\" fill=\"#8b949e\" font-size=\"11\" text-anchor=\"middle\" font-family=\"monospace\">TOOLS</text>")
+    out.push_str("<text x=\"480\" y=\"24\" fill=\"#8b949e\" font-size=\"11\" text-anchor=\"middle\" font-family=\"monospace\">CORRELATED CHAINS</text>")
+    out.push_str("<text x=\"870\" y=\"24\" fill=\"#8b949e\" font-size=\"11\" text-anchor=\"middle\" font-family=\"monospace\">ENTITIES</text>")
+    for ci in 0u64..n_corrs {
+        let c = r.correlations[ci]
+        let cy = 54u64 + ci * 42u64
+        let stroke = match c.severity { .Critical => "#f85149", .High => "#f0883e", .Medium => "#d29922", _ => "#58a6ff" }
+        for ti in 0u64..n_tools {
+            let tn = r.tools_seen[ti]
+            let hit = for ct in c.tools { if ct == tn { break true } } else { false }
+            if hit {
+                let ty = 54u64 + ti * 42u64
+                out.push_str("<path d=\"M 170 ${ty} C 260 ${ty}, 260 ${cy}, 350 ${cy}\" fill=\"none\" stroke=\"${stroke}\" stroke-opacity=\"0.45\" stroke-width=\"1.5\"/>")
+            }
+        }
+        for ei in 0u64..n_ents {
+            let en = ents[ei]
+            let hit = for ce in c.entities { if ce == en { break true } } else { false }
+            if hit {
+                let ey = 54u64 + ei * 42u64
+                out.push_str("<path d=\"M 610 ${cy} C 700 ${cy}, 700 ${ey}, 790 ${ey}\" fill=\"none\" stroke=\"${stroke}\" stroke-opacity=\"0.4\" stroke-width=\"1.5\"/>")
+            }
+        }
+    }
+    for ti in 0u64..n_tools {
+        let ty = 54u64 + ti * 42u64
+        let ry = ty - 14u64
+        out.push_str("<rect x=\"14\" y=\"${ry}\" width=\"156\" height=\"28\" rx=\"6\" fill=\"#161b22\" stroke=\"#58a6ff\" stroke-width=\"1.2\"/>")
+        out.push_str("<text x=\"92\" y=\"${ty + 4u64}\" fill=\"#e6edf3\" font-size=\"11\" text-anchor=\"middle\" font-family=\"monospace\">${html_escape(r.tools_seen[ti])}</text>")
+    }
+    for ci in 0u64..n_corrs {
+        let c = r.correlations[ci]
+        let cy = 54u64 + ci * 42u64
+        let ry = cy - 14u64
+        let stroke = match c.severity { .Critical => "#f85149", .High => "#f0883e", .Medium => "#d29922", _ => "#58a6ff" }
+        out.push_str("<rect x=\"350\" y=\"${ry}\" width=\"260\" height=\"28\" rx=\"6\" fill=\"#161b22\" stroke=\"${stroke}\" stroke-width=\"1.4\"/>")
+        out.push_str("<text x=\"480\" y=\"${cy + 4u64}\" fill=\"#e6edf3\" font-size=\"11\" text-anchor=\"middle\" font-family=\"monospace\">${html_escape(c.rule_id)} [${html_escape(severity_str(c.severity))}]</text>")
+    }
+    for ei in 0u64..n_ents {
+        let ey = 54u64 + ei * 42u64
+        let ry = ey - 14u64
+        out.push_str("<rect x=\"790\" y=\"${ry}\" width=\"156\" height=\"28\" rx=\"6\" fill=\"#161b22\" stroke=\"#3fb950\" stroke-width=\"1.2\"/>")
+        out.push_str("<text x=\"868\" y=\"${ey + 4u64}\" fill=\"#e6edf3\" font-size=\"11\" text-anchor=\"middle\" font-family=\"monospace\">${html_escape(ents[ei])}</text>")
+    }
+    out.push_str("</svg>")
+}
+
+pub fn emit_html(r: HuntReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(8192u64)
+    out.push_str("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+    out.push_str("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">")
+    out.push_str("<title>blood-hunt v${VERSION} Incident Dossier</title>")
+    out.push_str("<style>body{margin:0;padding:24px;background:#0d1117;color:#e6edf3;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}h1,h2{margin:16px 0 8px}h2{font-size:14px;color:#8b949e;text-transform:uppercase;letter-spacing:.04em}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:14px 0}.kpi{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:10px 12px}.kpi .l{color:#8b949e;font-size:11px}.kpi .v{font-size:19px;font-weight:700}.sha{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:8px 10px;font-size:11px;word-break:break-all;color:#3fb950}table{width:100%;border-collapse:collapse;background:#161b22;border:1px solid #30363d;margin:8px 0 18px;font-size:12px}th,td{padding:7px 9px;border-bottom:1px solid #30363d;text-align:left;vertical-align:top;word-break:break-word}th{color:#8b949e;background:#1c2128}.critical{color:#ff7b72;font-weight:700}.high{color:#f0883e;font-weight:700}.medium{color:#d29922;font-weight:700}.low{color:#58a6ff}footer{color:#8b949e;font-size:11px;border-top:1px solid #30363d;padding-top:10px;margin-top:24px}</style></head><body>")
+    out.push_str("<h1>blood-hunt v${VERSION} — Incident Correlation Dossier</h1>")
+    if r.bundle_sha256.len() > 0u64 {
+        out.push_str("<div class=\"sha\">Chain-of-Custody Bundle SHA-256 (integrity digest): ${html_escape(r.bundle_sha256)}</div>")
+    }
+    out.push_str("<div class=\"kpis\">")
+    out.push_str("<div class=\"kpi\"><div class=\"l\">Scope</div><div class=\"v\">${html_escape(r.scope)}</div></div>")
+    out.push_str("<div class=\"kpi\"><div class=\"l\">Risk Score</div><div class=\"v\">${r.risk_score}/100</div></div>")
+    out.push_str("<div class=\"kpi\"><div class=\"l\">Grade</div><div class=\"v\">${html_escape(r.risk_grade)}</div></div>")
+    out.push_str("<div class=\"kpi\"><div class=\"l\">Findings</div><div class=\"v\">${r.total_findings}</div></div>")
+    out.push_str("<div class=\"kpi\"><div class=\"l\">Tools</div><div class=\"v\">${r.tools_seen.len()}</div></div>")
+    out.push_str("<div class=\"kpi\"><div class=\"l\">Correlations</div><div class=\"v\">${r.correlations.len()}</div></div>")
+    out.push_str("</div><h2>Kill-Chain Attack Graph</h2>")
+    emit_kill_chain_svg(mut out, r)
+    out.push_str("<h2>Correlated Kill Chains</h2><table><thead><tr><th>Rule</th><th>Sev</th><th>Conf</th><th>Title</th><th>Tools</th><th>Entities</th><th>Evidence</th><th>Remediation</th></tr></thead><tbody>")
+    for c in r.correlations {
+        let sv = severity_str(c.severity)
+        out.push_str("<tr><td>${html_escape(c.rule_id)}</td><td class=\"${sv}\">${sv}</td><td>${html_escape(c.confidence)}</td><td>${html_escape(c.title)}</td><td>${html_escape(std.text.join(c.tools, ", "))}</td><td>${html_escape(std.text.join(c.entities, ", "))}</td><td>${html_escape(std.text.join(c.evidence, "; "))}</td><td>${html_escape(c.remediation)}</td></tr>")
+    }
+    out.push_str("</tbody></table>")
+    if r.evidence_digests.len() > 0u64 {
+        out.push_str("<h2>Evidence Chain of Custody (SHA-256)</h2><table><thead><tr><th>Artifact</th><th>Tool</th><th>Bytes</th><th>Findings</th><th>SHA-256 Integrity Digest</th></tr></thead><tbody>")
+        for d in r.evidence_digests {
+            out.push_str("<tr><td>${html_escape(d.source_file)}</td><td>${html_escape(d.tool_hint)}</td><td>${d.bytes}</td><td>${d.findings_count}</td><td>${html_escape(d.sha256)}</td></tr>")
+        }
+        out.push_str("</tbody></table>")
+    }
+    if r.timeline.len() > 0u64 {
+        out.push_str("<h2>Chronological Timeline (ISO-8601)</h2><table><thead><tr><th>Timestamp</th><th>Tool</th><th>Rule</th><th>Sev</th><th>Entity</th><th>Message</th></tr></thead><tbody>")
+        for te in r.timeline {
+            let sv = severity_str(te.severity)
+            out.push_str("<tr><td>${html_escape(te.timestamp)}</td><td>${html_escape(te.tool)}</td><td>${html_escape(te.rule_id)}</td><td class=\"${sv}\">${sv}</td><td>${html_escape(te.entity)}</td><td>${html_escape(te.message)}</td></tr>")
+        }
+        out.push_str("</tbody></table>")
+    }
+    out.push_str("<footer>Generated offline by blood-hunt v${VERSION} (pure Blood 0.0.28, caps: [] core, 0-script CWE-79 escaped HTML). Integrity digests use pre-alpha std.crypto for change detection and provenance.</footer></body></html>")
     std.text.from_utf8_lossy(out.view_of())
 }

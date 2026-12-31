@@ -1,6 +1,6 @@
 // Pure data model for blood-hunt (deps: [], caps: []).
 
-pub const VERSION: str = "0.7.0"
+pub const VERSION: str = "1.0.0"
 pub const MAX_INGEST_BYTES: u64 = 16777216u64 // 16 MiB
 pub const MAX_FINDINGS: u64 = 8192u64
 pub const MAX_TIMELINE_EVENTS: u64 = 256u64
@@ -95,6 +95,15 @@ pub struct CorrelatedAlert {
 }
 
 @derive(Eq, Show)
+pub struct EvidenceDigest {
+    pub source_file: str
+    pub bytes: u64
+    pub sha256: str
+    pub tool_hint: str
+    pub findings_count: u64
+}
+
+@derive(Eq, Show)
 pub struct HuntReport {
     pub scope: str
     pub risk_score: u64
@@ -102,6 +111,8 @@ pub struct HuntReport {
     pub total_findings: u64
     pub tools_seen: Vec<str>
     pub excluded_tools: Vec<str>
+    pub bundle_sha256: str
+    pub evidence_digests: Vec<EvidenceDigest>
     pub findings: Vec<HuntFinding>
     pub correlations: Vec<CorrelatedAlert>
     pub timeline: Vec<TimelineEvent>

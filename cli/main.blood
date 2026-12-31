@@ -10,7 +10,7 @@ fn usage() needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("blood-hunt ${VERSION} - Zero-authority cross-tool DFIR/AppSec correlator (SARIF/JSON)")
     std.sys.Stdio.eprintln("")
     std.sys.Stdio.eprintln("Usage:")
-    std.sys.Stdio.eprintln("  blood-hunt correlate <FILE1> [FILE2 ...] [--scope global|entity] [--exclude-tool TOOL] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json|sarif|md|mermaid|csv]")
+    std.sys.Stdio.eprintln("  blood-hunt correlate <FILE1> [FILE2 ...] [--scope global|entity] [--exclude-tool TOOL] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json|sarif|md|mermaid|csv|html|custody]")
     std.sys.Stdio.eprintln("  blood-hunt rules [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt tags [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt explain <RULE_ID>")
@@ -58,11 +58,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let m3 = check_ingest_size_cap(false)
         let r4 = check_entity_scope_isolation(true)
         let m4 = check_entity_scope_isolation(false)
-        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated && !r4.violated && m4.violated
+        let r5 = check_custody_order_invariance(true)
+        let m5 = check_custody_order_invariance(false)
+        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated && !r4.violated && m4.violated && !r5.violated && m5.violated
         let _ = try { write_stdout_str("risk_score_bounds: ok=${!r1.violated} states=${r1.states_checked} mutant_caught=${m1.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("corr_dedup: ok=${!r2.violated} states=${r2.states_checked} mutant_caught=${m2.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("ingest_size_cap: ok=${!r3.violated} states=${r3.states_checked} mutant_caught=${m3.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("entity_scope_isolation: ok=${!r4.violated} states=${r4.states_checked} mutant_caught=${m4.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        let _ = try { write_stdout_str("custody_order_invariance: ok=${!r5.violated} states=${r5.states_checked} mutant_caught=${m5.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         return if ok { 0u8 } else { 1u8 }
     }
     if cmd == "rules" {
@@ -137,14 +140,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     }
     let findings: Vec<HuntFinding> = []
     let warnings: Vec<str> = []
+    let digests: Vec<EvidenceDigest> = []
     for fp in files {
         let raw = try { std.sys.Fs.read(fp)? } catch { std.sys.IoError { .. } => {
             warnings.push("failed to read: $fp")
             continue
         } }
-        ingest_artifact_json(raw.view_of(), fp, mut findings, mut warnings)
+        ingest_artifact_with_digest(raw.view_of(), fp, mut findings, mut warnings, mut digests)
     }
-    let rep = correlate_findings_scoped(findings, warnings, scope, excluded_tools.view_of())
+    let rep = correlate_findings_with_custody(findings, warnings, scope, excluded_tools.view_of(), digests)
     if tag_filter.len() > 0u64 || min_sev > 0u8 {
         rep.correlations = filter_correlations(rep.correlations.view_of(), tag_filter, min_sev)
     }
