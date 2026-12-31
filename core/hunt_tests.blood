@@ -327,3 +327,52 @@ test "BYARA-049..052 corroborate HUNT-CORR-024, HUNT-CORR-027, and HUNT-CORR-028
     assert has_corr(rep, "HUNT-CORR-027")
     assert has_corr(rep, "HUNT-CORR-028")
 }
+
+test "navigator_v45_layer_and_exclude_rule_and_baseline_delta" {
+    assert extract_attack_technique_id("attack.t1059") == .Some("T1059")
+    assert extract_attack_technique_id("ATTACK.T1059.001") == .Some("T1059.001")
+    assert extract_attack_technique_id("attack.t10") == .None
+    assert extract_attack_technique_id("attack.t105a") == .None
+    assert extract_attack_technique_id("attack.t1059.01") == .None
+
+    let f: Vec<HuntFinding> = []; let w: Vec<str> = []
+    let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"srv-7.evtx\",\"sigma_hits\":[{\"rule_id\":\"SIG-001\",\"level\":\"critical\",\"computer\":\"SRV-7\",\"title\":\"PS\",\"tags\":[\"attack.t1059.001\"]}]}")
+    let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"srv-7.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-004\",\"severity\":\"high\",\"src_ip\":\"SRV-7\",\"message\":\"beacon\"}]}")
+    let yara = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"srv-7.elf\",\"matches\":[{\"rule_id\":\"BYARA-052\",\"rule_name\":\"RPATH\",\"severity\":\"high\",\"tags\":[\"attack.t1574.006\"]}]}")
+    ingest_artifact_json(evtx.view_of(), "e.json", mut f, mut w)
+    ingest_artifact_json(pcap.view_of(), "p.json", mut f, mut w)
+    ingest_artifact_json(yara.view_of(), "y.json", mut f, mut w)
+
+    // Excluding BYARA-052 records exact suppressed count without dropping other tools
+    let rep_ex = correlate_findings_full(f, w, "entity", [], ["byara-052"], [])
+    assert rep_ex.suppressed_findings == 1u64
+    assert rep_ex.total_findings == 2u64
+    assert rep_ex.excluded_rules.len() == 1u64
+    assert has_corr(rep_ex, "HUNT-CORR-001")
+
+    // ATT&CK Navigator v4.5 JSON contains extracted techniques with corroborated score
+    let nav = emit_navigator_json(rep_ex)
+    assert nav.contains("\"layer\":\"4.5\"")
+    assert nav.contains("\"domain\":\"enterprise-attack\"")
+    assert nav.contains("\"techniqueID\":\"T1059.001\"")
+    assert nav.contains("\"techniqueID\":\"T1059\"")
+    assert nav.contains("\"techniqueID\":\"T1071\"")
+
+    // Baseline delta removes identical correlation and recomputes risk to 0/A
+    let base_json = std.bytes.of_str(emit_json(rep_ex))
+    let rep_delta = correlate_findings_full(f, w, "entity", [], ["byara-052"], [])
+    let dropped_res = apply_baseline_json(mut rep_delta, base_json.view_of())
+    assert dropped_res == .Ok(1u64)
+    assert rep_delta.baseline_suppressed == 1u64
+    assert rep_delta.correlations.len() == 0u64
+    assert rep_delta.risk_score == 0u64
+    assert rep_delta.risk_grade == "A"
+
+    // Corrupt baseline JSON errors explicitly instead of silently ignoring
+    let bad = std.bytes.of_str("{not-json")
+    assert match apply_baseline_json(mut rep_delta, bad.view_of()) { .Err(_) => true, .Ok(_) => false }
+
+    // Models 6 & 7 pass and catch planted mutants
+    assert !check_navigator_score_bounds(true).violated && check_navigator_score_bounds(false).violated
+    assert !check_suppression_auditability(true).violated && check_suppression_auditability(false).violated
+}

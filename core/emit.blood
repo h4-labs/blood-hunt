@@ -63,6 +63,9 @@ pub fn emit_summary(r: HuntReport) -> str {
     out.push_str("blood-hunt ${VERSION} | Scope: ${r.scope} | Risk: ${r.risk_score}/100 (Grade ${r.risk_grade})\n")
     let all_tools = std.text.join(r.tools_seen, ",")
     out.push_str("Ingested: findings=${r.total_findings} tools=${all_tools} correlations=${r.correlations.len()} timeline=${r.timeline.len()}\n")
+    if r.suppressed_findings > 0u64 || r.baseline_suppressed > 0u64 {
+        out.push_str("Suppressed: findings=${r.suppressed_findings} baseline_correlations=${r.baseline_suppressed}\n")
+    }
     if r.bundle_sha256.len() > 0u64 {
         out.push_str("Custody SHA-256 (integrity digest): ${r.bundle_sha256} (${r.evidence_digests.len()} artifact(s))\n")
     }
@@ -87,7 +90,9 @@ pub fn emit_json(r: HuntReport) -> str {
     for i in 0u64..r.tools_seen.len() { if i > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, r.tools_seen[i]) }
     out.push_str("],\"excluded_tools\":[")
     for i in 0u64..r.excluded_tools.len() { if i > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, r.excluded_tools[i]) }
-    out.push_str("],\"bundle_sha256\":")
+    out.push_str("],\"excluded_rules\":[")
+    for i in 0u64..r.excluded_rules.len() { if i > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, r.excluded_rules[i]) }
+    out.push_str("],\"suppressed_findings\":${r.suppressed_findings},\"baseline_suppressed\":${r.baseline_suppressed},\"bundle_sha256\":")
     push_json_str(mut out, r.bundle_sha256)
     out.push_str(",\"evidence_digests\":[")
     for i in 0u64..r.evidence_digests.len() {
@@ -231,6 +236,9 @@ pub fn emit_markdown(r: HuntReport) -> str {
     out.push_str("- **Risk Score:** `${r.risk_score}/100` (Grade `${r.risk_grade}`)\n")
     out.push_str("- **Findings Ingested:** `${r.total_findings}` across `${r.tools_seen.len()}` tool(s)\n")
     out.push_str("- **Correlated Chains:** `${r.correlations.len()}`\n")
+    if r.suppressed_findings > 0u64 || r.baseline_suppressed > 0u64 {
+        out.push_str("- **Suppressed:** `${r.suppressed_findings}` finding(s), `${r.baseline_suppressed}` baselined correlation(s)\n")
+    }
     if r.bundle_sha256.len() > 0u64 {
         out.push_str("- **Chain-of-Custody SHA-256 (integrity digest):** `${r.bundle_sha256}`\n")
     }
@@ -464,5 +472,117 @@ pub fn emit_html(r: HuntReport) -> str {
         out.push_str("</tbody></table>")
     }
     out.push_str("<footer>Generated offline by blood-hunt v${VERSION} (pure Blood 0.0.28, caps: [] core, 0-script CWE-79 escaped HTML). Integrity digests use pre-alpha std.crypto for change detection and provenance.</footer></body></html>")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn is_ascii_digit(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
+
+pub fn extract_attack_technique_id(tag: str) -> Option<str> {
+    let low = std.text.ascii_lower_str(tag.trim().clone())
+    if !low.starts_with("attack.t") { return .None }
+    let bs = std.bytes.of_str(low)
+    let n = bs.len()
+    if n != 12u64 && n != 16u64 { return .None }
+    if !is_ascii_digit(bs[8]) || !is_ascii_digit(bs[9]) || !is_ascii_digit(bs[10]) || !is_ascii_digit(bs[11]) {
+        return .None
+    }
+    if n == 16u64 {
+        if bs[12] != 46u8 || !is_ascii_digit(bs[13]) || !is_ascii_digit(bs[14]) || !is_ascii_digit(bs[15]) {
+            return .None
+        }
+    }
+    .Some(std.text.ascii_upper_str(std.text.from_utf8_lossy(bs[7u64..n])))
+}
+
+fn nav_score(max_sev: u8, n_tools: u64) -> u64 {
+    let base: u64 = match max_sev {
+        4u8 => 90u64
+        3u8 => 80u64
+        2u8 => 60u64
+        1u8 => 40u64
+        _ => 20u64
+    }
+    let bonus: u64 = if n_tools > 1u64 { (n_tools - 1u64) * 10u64 } else { 0u64 }
+    let total = base + bonus
+    if total > 100u64 { 100u64 } else { total }
+}
+
+fn nav_color(score: u64) -> str {
+    if score >= 90u64 { "#f85149" }
+    else if score >= 75u64 { "#f0883e" }
+    else if score >= 55u64 { "#d29922" }
+    else { "#58a6ff" }
+}
+
+fn nav_record(tid: str, sev_rank: u8, tool: str, rule_id: str, mut order: Vec<str>, mut sev_map: std.SecureMap<str, u8>, mut tool_map: std.SecureMap<str, Vec<str>>, mut rule_map: std.SecureMap<str, Vec<str>>) {
+    let cur_sev_opt: Option<u8> = try { .Some(sev_map.get(tid.clone())?) } catch { std.NotFound { .. } => .None }
+    match cur_sev_opt {
+        .Some(prev) => { if sev_rank > prev { let _ = sev_map.insert(tid.clone(), sev_rank) } }
+        .None => {
+            order.push(tid.clone())
+            let _ = sev_map.insert(tid.clone(), sev_rank)
+        }
+    }
+    let tools = try { tool_map.get(tid.clone())? } catch { std.NotFound { .. } => [] }
+    let seen_t = for x in tools { if x == tool { break true } } else { false }
+    if !seen_t && tool.len() > 0u64 { tools.push(tool.clone()); let _ = tool_map.insert(tid.clone(), tools) }
+    let lbl = "${tool}:${rule_id}"
+    let rules = try { rule_map.get(tid.clone())? } catch { std.NotFound { .. } => [] }
+    let seen_r = for x in rules { if x == lbl { break true } } else { false }
+    if !seen_r && rules.len() < 12u64 { rules.push(lbl); let _ = rule_map.insert(tid.clone(), rules) }
+}
+
+// Emits MITRE ATT&CK Navigator JSON layer v4.5 ready for direct import.
+pub fn emit_navigator_json(r: HuntReport) -> str {
+    let order: Vec<str> = []
+    let sev_map: std.SecureMap<str, u8> = std.SecureMap.with_key(derive_sip_key("blood-hunt-nav-s"))
+    let tool_map: std.SecureMap<str, Vec<str>> = std.SecureMap.with_key(derive_sip_key("blood-hunt-nav-t"))
+    let rule_map: std.SecureMap<str, Vec<str>> = std.SecureMap.with_key(derive_sip_key("blood-hunt-nav-r"))
+
+    for f in r.findings {
+        let rk = severity_rank(f.severity)
+        for tg in f.tags {
+            match extract_attack_technique_id(tg) {
+                .Some(tid) => nav_record(tid, rk, f.tool, f.rule_id, mut order, mut sev_map, mut tool_map, mut rule_map)
+                .None => {}
+            }
+        }
+    }
+    for c in r.correlations {
+        let rk = severity_rank(c.severity)
+        let primary_tool = if c.tools.len() > 0u64 { c.tools[0] } else { "blood-hunt" }
+        for tg in c.tags {
+            match extract_attack_technique_id(tg) {
+                .Some(tid) => nav_record(tid, rk, primary_tool, c.rule_id, mut order, mut sev_map, mut tool_map, mut rule_map)
+                .None => {}
+            }
+        }
+    }
+
+    // Deterministic canonical ordering of technique IDs
+    let sorted = sort_strs_canonical(order.view_of())
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("{\"name\":\"blood-hunt v${VERSION} (${r.scope})\",\"versions\":{\"attack\":\"16\",\"navigator\":\"5.1.0\",\"layer\":\"4.5\"},\"domain\":\"enterprise-attack\",\"description\":")
+    push_json_str(mut out, "Offline correlation layer: ${r.total_findings} finding(s), ${r.correlations.len()} correlation(s), risk ${r.risk_score}/100 (Grade ${r.risk_grade}).")
+    out.push_str(",\"gradient\":{\"colors\":[\"#161b22\",\"#d29922\",\"#f85149\"],\"minValue\":0,\"maxValue\":100},\"techniques\":[")
+    for i in 0u64..sorted.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let tid = sorted[i]
+        let s_rk = try { sev_map.get(tid.clone())? } catch { std.NotFound { .. } => 0u8 }
+        let tools = try { tool_map.get(tid.clone())? } catch { std.NotFound { .. } => [] }
+        let rules = try { rule_map.get(tid.clone())? } catch { std.NotFound { .. } => [] }
+        let sc = nav_score(s_rk, tools.len())
+        let col = nav_color(sc)
+        let show_sub = tid.len() > 5u64
+        let comment = std.text.join(rules, ", ")
+        out.push_str("{\"techniqueID\":")
+        push_json_str(mut out, tid)
+        out.push_str(",\"score\":${sc},\"color\":")
+        push_json_str(mut out, col)
+        out.push_str(",\"comment\":")
+        push_json_str(mut out, comment)
+        out.push_str(",\"enabled\":true,\"showSubtechniques\":${show_sub}}")
+    }
+    out.push_str("]}")
     std.text.from_utf8_lossy(out.view_of())
 }

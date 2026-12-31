@@ -12,13 +12,13 @@ inputs:
   version:
     description: "blood-hunt release tag to download (SHA-256 verified)"
     required: false
-    default: "v1.2.0"
+    default: "v1.3.0"
   scope:
     description: "Correlation scope: global|entity"
     required: false
     default: "entity"
   format:
-    description: "Primary output format: summary|json|sarif|md|mermaid|csv|html|custody"
+    description: "Primary output format: summary|json|sarif|md|mermaid|csv|html|custody|navigator"
     required: false
     default: "sarif"
   output:
@@ -29,8 +29,20 @@ inputs:
     description: "Optional path to write standalone offline HTML incident dossier"
     required: false
     default: ""
+  navigator-layer:
+    description: "Optional path to write MITRE ATT&CK Navigator JSON layer v4.5"
+    required: false
+    default: ""
   exclude-tool:
     description: "Optional tool name to exclude from correlation"
+    required: false
+    default: ""
+  exclude-rule:
+    description: "Optional rule ID to exclude from correlation (auditably recorded)"
+    required: false
+    default: ""
+  baseline:
+    description: "Optional previous blood-hunt-report/v1 JSON path for delta gating"
     required: false
     default: ""
   tag:
@@ -101,7 +113,10 @@ runs:
         HUNT_FMT: ${{ inputs.format }}
         HUNT_OUT: ${{ inputs.output }}
         HUNT_HTML: ${{ inputs.html-dossier }}
+        HUNT_NAV: ${{ inputs.navigator-layer }}
         EXCL_TOOL: ${{ inputs.exclude-tool }}
+        EXCL_RULE: ${{ inputs.exclude-rule }}
+        BASELINE_FILE: ${{ inputs.baseline }}
         TAG_FILTER: ${{ inputs.tag }}
         MIN_SEV: ${{ inputs.min-severity }}
         FAIL_ON: ${{ inputs.fail-on }}
@@ -111,6 +126,8 @@ runs:
         read -r -a FILES <<< "$HUNT_PATHS"
         COMMON=(correlate "${FILES[@]}" --scope "$HUNT_SCOPE")
         [ -n "$EXCL_TOOL" ] && COMMON+=(--exclude-tool "$EXCL_TOOL")
+        [ -n "$EXCL_RULE" ] && COMMON+=(--exclude-rule "$EXCL_RULE")
+        [ -n "$BASELINE_FILE" ] && COMMON+=(--baseline "$BASELINE_FILE")
         [ -n "$TAG_FILTER" ] && COMMON+=(--tag "$TAG_FILTER")
         [ -n "$MIN_SEV" ] && COMMON+=(--min-severity "$MIN_SEV")
         if [ "$WRITE_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
@@ -118,6 +135,9 @@ runs:
         fi
         if [ -n "$HUNT_HTML" ]; then
           "$HOME/.local/bin/blood-hunt" "${COMMON[@]}" --format html > "$HUNT_HTML" || true
+        fi
+        if [ -n "$HUNT_NAV" ]; then
+          "$HOME/.local/bin/blood-hunt" "${COMMON[@]}" --format navigator > "$HUNT_NAV" || true
         fi
         ARGS=("${COMMON[@]}" --format "$HUNT_FMT")
         [ -n "$FAIL_ON" ] && ARGS+=(--fail-on "$FAIL_ON")
