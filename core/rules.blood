@@ -1,4 +1,4 @@
-// 26 cross-domain kill-chain correlation rules (HUNT-CORR-001..026) (deps: [], caps: []).
+// 28 cross-domain kill-chain correlation rules (HUNT-CORR-001..028) (deps: [], caps: []).
 
 pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
     [
@@ -183,6 +183,20 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             tags: ["kill-chain", "ot", "container", "supply-chain", "cloud", "attack.initial-access", "attack.t1190"]
             description: "Links exposed OT/container/datastore wire services (`PCAP-SEC-022..027`) with cloud/CI secret exposure, vulnerable/drifted supply-chain components, or AI-agent config tampering."
             remediation: "Isolate exposed services behind mutual TLS and network segmentation, rotate leaked CI/cloud tokens, and rebuild workloads from pinned verified lockfiles."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-027", title: "WinRM / DCOM Lateral Movement + Hive Dump or Cleartext Management Chain"
+            severity: .Critical
+            tags: ["kill-chain", "lateral-movement", "attack.lateral-movement", "attack.credential-access", "attack.t1021.003", "attack.t1021.006", "attack.t1003.002"]
+            description: "Correlates `EVTX-CORR-014` (WinRM/DCOM lateral execution), `EVTX-CORR-015` (SAM/NTDS hive dump), or `PCAP-SEC-028` (cleartext WinRM HTTP TCP/5985) with credential theft, exfiltration, or lateral activity."
+            remediation: "Disable WinRM HTTP (TCP/5985), rotate KRBTGT and local admin credentials, isolate pivot hosts, and preserve EVTX + PCAP evidence."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-028", title: "Exposed Elasticsearch / Cleartext K8s API + Binary Hijack or Secret Compromise"
+            severity: .Critical
+            tags: ["kill-chain", "cloud", "datastore", "binary", "attack.collection", "attack.discovery", "attack.t1190", "attack.t1613", "cwe-427"]
+            description: "Links unauthenticated Elasticsearch (`PCAP-SEC-029`) or cleartext Kubernetes API (`PCAP-SEC-030`) traffic with binary RPATH/linker-option hijack surfaces (`BRAY032`, `BSBOM-BIN-010/011`), cloud secrets, or C2 telemetry."
+            remediation: "Enable TLS + auth on Elasticsearch and Kubernetes API, remove insecure ports, fix unsafe RPATH/DT_RPATH entries, and rotate exposed tokens."
         },
     ]
 }

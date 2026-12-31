@@ -301,3 +301,16 @@ test "HUNT-CORR-023..026 ingest bloodray, bundletrace, agenttap OCSF, custody, a
     assert html_escape("<a\"'&>") == "&lt;a&quot;&#39;&amp;&gt;"
     assert !check_custody_order_invariance(true).violated && check_custody_order_invariance(false).violated
 }
+
+test "HUNT-CORR-027..028 correlate WinRM/DCOM/hive dump and ES/K8s API with RPATH/linker hijack" {
+    let f: Vec<HuntFinding> = []; let w: Vec<str> = []
+    let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"dc-9.evtx\",\"correlations\":[{\"rule_id\":\"EVTX-CORR-014\",\"severity\":\"critical\",\"computer\":\"DC-9\",\"title\":\"WinRM lateral\"},{\"rule_id\":\"EVTX-CORR-015\",\"severity\":\"critical\",\"computer\":\"DC-9\",\"title\":\"hive dump\"}]}")
+    let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"dc-9.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-028\",\"severity\":\"high\",\"src_ip\":\"DC-9\",\"message\":\"winrm 5985\"},{\"rule_id\":\"PCAP-SEC-030\",\"severity\":\"critical\",\"src_ip\":\"DC-9\",\"message\":\"k8s 8080\"}]}")
+    let bray = std.bytes.of_str("{\"schema\":\"bloodray-dossier/v1\",\"path\":\"dc-9.elf\",\"findings\":[{\"rule_id\":\"BRAY032\",\"severity\":\"note\",\"message\":\"legacy DT_RPATH\"}]}")
+    ingest_artifact_json(evtx.view_of(), "e.json", mut f, mut w)
+    ingest_artifact_json(pcap.view_of(), "p.json", mut f, mut w)
+    ingest_artifact_json(bray.view_of(), "b.json", mut f, mut w)
+    let rep = correlate_findings(f, w)
+    assert has_corr(rep, "HUNT-CORR-027")
+    assert has_corr(rep, "HUNT-CORR-028")
+}

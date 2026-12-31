@@ -22,10 +22,10 @@ fn enrich_rule_tags(tool: str, rid: str, mut tags: Vec<str>) {
             if !tags.contains("taint") { tags.push("taint") }
         }
     }
-    if r_up == "BRAY031" {
+    if r_up == "BRAY031" || r_up == "BRAY032" {
         if !tags.contains("attack.t1574.006") { tags.push("attack.t1574.006") }
     }
-    if r_up == "BSBOM-BIN-008" || r_up == "BSBOM-BIN-009" {
+    if r_up == "BSBOM-BIN-008" || r_up == "BSBOM-BIN-009" || r_up == "BSBOM-BIN-010" || r_up == "BSBOM-BIN-011" {
         if !tags.contains("binary") { tags.push("binary") }
         if !tags.contains("supply-chain") { tags.push("supply-chain") }
     }
@@ -354,6 +354,9 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                     else if rid == "PCAP-SEC-025" { tgs.push("attack.t1190"); tgs.push("cleartext"); tgs.push("datastore"); tgs.push("memcached") }
                     else if rid == "PCAP-SEC-026" { tgs.push("attack.t1190"); tgs.push("cleartext"); tgs.push("datastore"); tgs.push("mongodb") }
                     else if rid == "PCAP-SEC-027" { tgs.push("attack.t1498.002"); tgs.push("ntp") }
+                    else if rid == "PCAP-SEC-028" { tgs.push("attack.t1021.006"); tgs.push("attack.lateral-movement"); tgs.push("cleartext"); tgs.push("winrm") }
+                    else if rid == "PCAP-SEC-029" { tgs.push("attack.t1190"); tgs.push("cleartext"); tgs.push("datastore"); tgs.push("elasticsearch") }
+                    else if rid == "PCAP-SEC-030" { tgs.push("attack.t1613"); tgs.push("cleartext"); tgs.push("container"); tgs.push("k8s") }
                     out.push(HuntFinding {
                         tool: "blood-pcap"
                         source_file: source_name.clone()

@@ -27,12 +27,12 @@ by_id = {m.get("id"): m for m in msgs}
 assert len(msgs) == 14
 assert by_id[1]["result"]["protocolVersion"] == "2026-07-28"
 assert by_id[1]["result"]["serverInfo"]["name"] == "blood-hunt"
-assert by_id[1]["result"]["serverInfo"]["version"] == "1.0.0"
+assert by_id[1]["result"]["serverInfo"]["version"] == "1.1.0"
 assert len(by_id[2]["result"]["tools"]) == 8
 sarif = json.loads(by_id[3]["result"]["content"][0]["text"])
 assert sarif["version"] == "2.1.0" and len(sarif["runs"][0]["results"]) >= 1
 assert "Scope: entity" in by_id[4]["result"]["content"][0]["text"]
-assert len(json.loads(by_id[5]["result"]["content"][0]["text"])["rules"]) == 26
+assert len(json.loads(by_id[5]["result"]["content"][0]["text"])["rules"]) == 28
 assert len(json.loads(by_id[6]["result"]["content"][0]["text"])["tags"]) >= 9
 assert "HUNT-CORR-009" in by_id[7]["result"]["content"][0]["text"]
 vm = json.loads(by_id[8]["result"]["content"][0]["text"])
@@ -44,4 +44,4 @@ assert by_id[10]["error"]["code"] == -32602
 assert by_id[11]["error"]["code"] == -32601
 assert by_id[12]["error"]["code"] == -32600
 assert sum(1 for m in msgs if m.get("id") is None and m.get("error", {}).get("code") == -32700) == 1
-print("MCP STDIO SUITE PASSED: 14/14 checks (8 tools, 5 models, 26 rules, custody, errors -32600/-32601/-32602/-32700)")
+print("MCP STDIO SUITE PASSED: 14/14 checks (8 tools, 5 models, 28 rules, custody, errors -32600/-32601/-32602/-32700)")
