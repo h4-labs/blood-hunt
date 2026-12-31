@@ -7,7 +7,7 @@ Zero-authority cross-domain DFIR and AppSec correlation engine in pure **Blood `
 - **Zero-import WASM32:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`325,782 B`, SHA-256 `1f7d48cb437b26eb98ac834c89ff40a87da1d59fdd2240457f6ca3ffdde0e2a0`) — drop multiple `.json`/`.sarif` reports (incl. `blood-sbom v0.9.1`, `blood-evtx v0.5.0` `EVTX-CORR-001..007`, `blood-pcap v0.5.0` `PCAP-SEC-001..018`, and `blood-yara v0.4.0` `BYARA-001..036`) and switch between Global and Entity-Scoped correlation directly in your browser.
 - **Verification:** `blood check`, `blood lint` (`0` findings), `6/6` tests, `--fuzz 2s` (`10,568` cases / `392` edges), `9/9` compile-time capability leak controls, `4/4` formal state-machine models with mutant proofs, and `13/13` stdio MCP checks.
 
-## Correlation Rules (`HUNT-CORR-001..017`)
+## Correlation Rules (`HUNT-CORR-001..019`)
 
 - `HUNT-CORR-001` — Execution + Network C2 Beaconing Chain (`Critical`)
 - `HUNT-CORR-002` — Credential Theft + Cleartext Exposure / Exfiltration (`Critical`)
@@ -26,6 +26,8 @@ Zero-authority cross-domain DFIR and AppSec correlation engine in pure **Blood `
 - `HUNT-CORR-015` — OT / IoT / Docker Remote API Exposure + Execution or C2 Chain (`Critical`)
 - `HUNT-CORR-016` — Security Control / ETW-AMSI Evasion + Execution or Payload Chain (`Critical`)
 - `HUNT-CORR-017` — Browser / Explicit-Credential Theft + Lateral or Exfiltration Chain (`Critical`)
+- `HUNT-CORR-018` — PE Binary Hardening Bypass / Unstripped Symbols + Payload or Execution Chain (`High`)
+- `HUNT-CORR-019` — External Debuglink / Supply-Chain Anomaly + Defense Evasion or C2 Chain (`High`)
 
 ## Quick Start
 

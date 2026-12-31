@@ -68,6 +68,8 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
     let ot_docker_ev: Vec<str> = []; let ot_docker_tools: Vec<str> = []; let ot_docker_ents: Vec<str> = []
     let ctl_evade_ev: Vec<str> = []; let ctl_evade_tools: Vec<str> = []; let ctl_evade_ents: Vec<str> = []
     let browser_pth_ev: Vec<str> = []; let browser_pth_tools: Vec<str> = []; let browser_pth_ents: Vec<str> = []
+    let pe_hard_ev: Vec<str> = []; let pe_hard_tools: Vec<str> = []; let pe_hard_ents: Vec<str> = []
+    let dbg_sc_ev: Vec<str> = []; let dbg_sc_tools: Vec<str> = []; let dbg_sc_ents: Vec<str> = []
 
     for f in findings {
         let lbl = "${f.tool}:${f.rule_id} (${f.artifact})"
@@ -199,6 +201,16 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             if browser_pth_ev.len() < 8u64 { push_unique_str(mut browser_pth_ev, lbl) }
             push_unique_str(mut browser_pth_tools, f.tool)
             push_unique_str(mut browser_pth_ents, f.entity)
+        }
+        if f.rule_id == "BRAY028" || f.rule_id == "BRAY029" || f.rule_id == "BSBOM-BIN-006" || f.rule_id == "BSBOM-BIN-007" {
+            if pe_hard_ev.len() < 8u64 { push_unique_str(mut pe_hard_ev, lbl) }
+            push_unique_str(mut pe_hard_tools, f.tool)
+            push_unique_str(mut pe_hard_ents, f.entity)
+        }
+        if f.rule_id == "BRAY030" || f.rule_id == "BSBOM-CRYPTO-003" || f.rule_id == "BSBOM-CRYPTO-004" || f.rule_id.starts_with("BSBOM-DRIFT-") {
+            if dbg_sc_ev.len() < 8u64 { push_unique_str(mut dbg_sc_ev, lbl) }
+            push_unique_str(mut dbg_sc_tools, f.tool)
+            push_unique_str(mut dbg_sc_ents, f.entity)
         }
     }
 
@@ -352,6 +364,30 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
         let ev = merge_str_lists(browser_pth_ev.view_of(), wv.view_of(), 12u64)
         match find_corr_rule("HUNT-CORR-017") {
             .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-017", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+            .None => {}
+        }
+    }
+    if pe_hard_ev.len() > 0u64 && (payload_ev.len() > 0u64 || exec_ev.len() > 0u64 || loader_ev.len() > 0u64) {
+        let rt_tools = merge_str_lists(merge_str_lists(payload_tools.view_of(), exec_tools.view_of(), 16u64).view_of(), loader_tools.view_of(), 16u64)
+        let rt_ents = merge_str_lists(merge_str_lists(payload_ents.view_of(), exec_ents.view_of(), 16u64).view_of(), loader_ents.view_of(), 16u64)
+        let rt_ev = merge_str_lists(merge_str_lists(payload_ev.view_of(), exec_ev.view_of(), 8u64).view_of(), loader_ev.view_of(), 8u64)
+        let ts = merge_str_lists(pe_hard_tools.view_of(), rt_tools.view_of(), 16u64)
+        let es = merge_str_lists(pe_hard_ents.view_of(), rt_ents.view_of(), 16u64)
+        let ev = merge_str_lists(pe_hard_ev.view_of(), rt_ev.view_of(), 12u64)
+        match find_corr_rule("HUNT-CORR-018") {
+            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-018", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+            .None => {}
+        }
+    }
+    if dbg_sc_ev.len() > 0u64 && (evade_ev.len() > 0u64 || c2_ev.len() > 0u64) {
+        let rt_tools = merge_str_lists(evade_tools.view_of(), c2_tools.view_of(), 16u64)
+        let rt_ents = merge_str_lists(evade_ents.view_of(), c2_ents.view_of(), 16u64)
+        let rt_ev = merge_str_lists(evade_ev.view_of(), c2_ev.view_of(), 8u64)
+        let ts = merge_str_lists(dbg_sc_tools.view_of(), rt_tools.view_of(), 16u64)
+        let es = merge_str_lists(dbg_sc_ents.view_of(), rt_ents.view_of(), 16u64)
+        let ev = merge_str_lists(dbg_sc_ev.view_of(), rt_ev.view_of(), 12u64)
+        match find_corr_rule("HUNT-CORR-019") {
+            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-019", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
             .None => {}
         }
     }
