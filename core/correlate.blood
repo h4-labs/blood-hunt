@@ -70,6 +70,9 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
     let browser_pth_ev: Vec<str> = []; let browser_pth_tools: Vec<str> = []; let browser_pth_ents: Vec<str> = []
     let pe_hard_ev: Vec<str> = []; let pe_hard_tools: Vec<str> = []; let pe_hard_ents: Vec<str> = []
     let dbg_sc_ev: Vec<str> = []; let dbg_sc_tools: Vec<str> = []; let dbg_sc_ents: Vec<str> = []
+    let kern_aud_ev: Vec<str> = []; let kern_aud_tools: Vec<str> = []; let kern_aud_ents: Vec<str> = []
+    let ds_ntp_ev: Vec<str> = []; let ds_ntp_tools: Vec<str> = []; let ds_ntp_ents: Vec<str> = []
+    let privesc_ci_ev: Vec<str> = []; let privesc_ci_tools: Vec<str> = []; let privesc_ci_ents: Vec<str> = []
 
     for f in findings {
         let lbl = "${f.tool}:${f.rule_id} (${f.artifact})"
@@ -211,6 +214,21 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             if dbg_sc_ev.len() < 8u64 { push_unique_str(mut dbg_sc_ev, lbl) }
             push_unique_str(mut dbg_sc_tools, f.tool)
             push_unique_str(mut dbg_sc_ents, f.entity)
+        }
+        if f.rule_id == "EVTX-CORR-012" || f.rule_id == "EVTX-CORR-013" || f.rule_id == "BYARA-046" {
+            if kern_aud_ev.len() < 8u64 { push_unique_str(mut kern_aud_ev, lbl) }
+            push_unique_str(mut kern_aud_tools, f.tool)
+            push_unique_str(mut kern_aud_ents, f.entity)
+        }
+        if f.rule_id == "PCAP-SEC-025" || f.rule_id == "PCAP-SEC-026" || f.rule_id == "PCAP-SEC-027" {
+            if ds_ntp_ev.len() < 8u64 { push_unique_str(mut ds_ntp_ev, lbl) }
+            push_unique_str(mut ds_ntp_tools, f.tool)
+            push_unique_str(mut ds_ntp_ents, f.entity)
+        }
+        if f.rule_id == "BYARA-045" || f.rule_id == "BYARA-047" || f.rule_id == "BYARA-048" {
+            if privesc_ci_ev.len() < 8u64 { push_unique_str(mut privesc_ci_ev, lbl) }
+            push_unique_str(mut privesc_ci_tools, f.tool)
+            push_unique_str(mut privesc_ci_ents, f.entity)
         }
     }
 
@@ -388,6 +406,42 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
         let ev = merge_str_lists(dbg_sc_ev.view_of(), rt_ev.view_of(), 12u64)
         match find_corr_rule("HUNT-CORR-019") {
             .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-019", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+            .None => {}
+        }
+    }
+    if kern_aud_ev.len() > 0u64 && (evade_ev.len() > 0u64 || exec_ev.len() > 0u64 || loader_ev.len() > 0u64) {
+        let rt_tools = merge_str_lists(merge_str_lists(evade_tools.view_of(), exec_tools.view_of(), 16u64).view_of(), loader_tools.view_of(), 16u64)
+        let rt_ents = merge_str_lists(merge_str_lists(evade_ents.view_of(), exec_ents.view_of(), 16u64).view_of(), loader_ents.view_of(), 16u64)
+        let rt_ev = merge_str_lists(merge_str_lists(evade_ev.view_of(), exec_ev.view_of(), 8u64).view_of(), loader_ev.view_of(), 8u64)
+        let ts = merge_str_lists(kern_aud_tools.view_of(), rt_tools.view_of(), 16u64)
+        let es = merge_str_lists(kern_aud_ents.view_of(), rt_ents.view_of(), 16u64)
+        let ev = merge_str_lists(kern_aud_ev.view_of(), rt_ev.view_of(), 12u64)
+        match find_corr_rule("HUNT-CORR-020") {
+            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-020", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+            .None => {}
+        }
+    }
+    if ds_ntp_ev.len() > 0u64 && (c2_ev.len() > 0u64 || exfil_ev.len() > 0u64 || exec_ev.len() > 0u64) {
+        let rt_tools = merge_str_lists(merge_str_lists(c2_tools.view_of(), exfil_tools.view_of(), 16u64).view_of(), exec_tools.view_of(), 16u64)
+        let rt_ents = merge_str_lists(merge_str_lists(c2_ents.view_of(), exfil_ents.view_of(), 16u64).view_of(), exec_ents.view_of(), 16u64)
+        let rt_ev = merge_str_lists(merge_str_lists(c2_ev.view_of(), exfil_ev.view_of(), 8u64).view_of(), exec_ev.view_of(), 8u64)
+        let ts = merge_str_lists(ds_ntp_tools.view_of(), rt_tools.view_of(), 16u64)
+        let es = merge_str_lists(ds_ntp_ents.view_of(), rt_ents.view_of(), 16u64)
+        let ev = merge_str_lists(ds_ntp_ev.view_of(), rt_ev.view_of(), 12u64)
+        match find_corr_rule("HUNT-CORR-021") {
+            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-021", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+            .None => {}
+        }
+    }
+    if privesc_ci_ev.len() > 0u64 && (cred_ev.len() > 0u64 || c2_ev.len() > 0u64 || exfil_ev.len() > 0u64) {
+        let rt_tools = merge_str_lists(merge_str_lists(cred_tools.view_of(), c2_tools.view_of(), 16u64).view_of(), exfil_tools.view_of(), 16u64)
+        let rt_ents = merge_str_lists(merge_str_lists(cred_ents.view_of(), c2_ents.view_of(), 16u64).view_of(), exfil_ents.view_of(), 16u64)
+        let rt_ev = merge_str_lists(merge_str_lists(cred_ev.view_of(), c2_ev.view_of(), 8u64).view_of(), exfil_ev.view_of(), 8u64)
+        let ts = merge_str_lists(privesc_ci_tools.view_of(), rt_tools.view_of(), 16u64)
+        let es = merge_str_lists(privesc_ci_ents.view_of(), rt_ents.view_of(), 16u64)
+        let ev = merge_str_lists(privesc_ci_ev.view_of(), rt_ev.view_of(), 12u64)
+        match find_corr_rule("HUNT-CORR-022") {
+            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-022", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
             .None => {}
         }
     }

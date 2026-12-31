@@ -25,12 +25,12 @@ msgs = [json.loads(ln) for ln in proc.stdout.splitlines() if ln.strip()]
 by_id = {m.get("id"): m for m in msgs}
 assert len(msgs) == 13
 assert by_id[1]["result"]["serverInfo"]["name"] == "blood-hunt"
-assert by_id[1]["result"]["serverInfo"]["version"] == "0.6.0"
+assert by_id[1]["result"]["serverInfo"]["version"] == "0.7.0"
 assert len(by_id[2]["result"]["tools"]) == 7
 sarif = json.loads(by_id[3]["result"]["content"][0]["text"])
 assert sarif["version"] == "2.1.0" and len(sarif["runs"][0]["results"]) >= 1
 assert "Scope: entity" in by_id[4]["result"]["content"][0]["text"]
-assert len(json.loads(by_id[5]["result"]["content"][0]["text"])["rules"]) == 19
+assert len(json.loads(by_id[5]["result"]["content"][0]["text"])["rules"]) == 22
 assert len(json.loads(by_id[6]["result"]["content"][0]["text"])["tags"]) >= 9
 assert "HUNT-CORR-009" in by_id[7]["result"]["content"][0]["text"]
 vm = json.loads(by_id[8]["result"]["content"][0]["text"])
