@@ -89,6 +89,7 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
     let yara_diff_ev: Vec<str> = []; let yara_diff_tools: Vec<str> = []; let yara_diff_ents: Vec<str> = []
     let bt_diff_ev: Vec<str> = []; let bt_diff_tools: Vec<str> = []; let bt_diff_ents: Vec<str> = []
     let ai_diff_ev: Vec<str> = []; let ai_diff_tools: Vec<str> = []; let ai_diff_ents: Vec<str> = []
+    let mcp26_ev: Vec<str> = []; let mcp26_tools: Vec<str> = []; let mcp26_ents: Vec<str> = []
 
     for f in findings {
         let lbl = "${f.tool}:${f.rule_id} (${f.artifact})"
@@ -246,10 +247,15 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             push_unique_str(mut privesc_ci_tools, f.tool)
             push_unique_str(mut privesc_ci_ents, f.entity)
         }
-        if has_tag_prefix(f, "ai-agent") || has_tag_prefix(f, "mcp") || f.rule_id.starts_with("MCP-") || f.rule_id.starts_with("DLP-") || f.rule_id.starts_with("AGENTIR-") || f.rule_id.starts_with("BT-SC-SCRIPT-003") || f.rule_id.starts_with("BT-SC-SCRIPT-004") || f.rule_id.starts_with("BT-AI-") {
+        if has_tag_prefix(f, "ai-agent") || has_tag_prefix(f, "mcp") || f.rule_id.starts_with("MCP-") || f.rule_id.starts_with("DLP-") || f.rule_id.starts_with("AGENTIR-") || f.rule_id.starts_with("RECON-WIRE-") || f.rule_id.starts_with("BT-SC-SCRIPT-003") || f.rule_id.starts_with("BT-SC-SCRIPT-004") || f.rule_id.starts_with("BT-AI-") || f.rule_id.starts_with("BT-MCP-") {
             if agent_mcp_ev.len() < 8u64 { push_unique_str(mut agent_mcp_ev, lbl) }
             push_unique_str(mut agent_mcp_tools, f.tool)
             push_unique_str(mut agent_mcp_ents, f.entity)
+        }
+        if f.rule_id == "MCP-2026-PROTO-001" || f.rule_id == "MCP-2026-PROTO-002" || f.rule_id == "MCP-2026-CACHE-001" || f.rule_id == "MCP-2026-CACHE-002" || f.rule_id == "RECON-WIRE-DOWNGRADE-001" || f.rule_id == "RECON-WIRE-CACHELEAK-001" || f.rule_id == "BT-MCP-CACHE-001" || f.rule_id == "BT-MCP-TTL-001" {
+            if mcp26_ev.len() < 8u64 { push_unique_str(mut mcp26_ev, lbl) }
+            push_unique_str(mut mcp26_tools, f.tool)
+            push_unique_str(mut mcp26_ents, f.entity)
         }
         if f.rule_id == "BRAY031" || f.rule_id == "BRAY032" || f.rule_id == "BRAY034" || f.rule_id == "BSBOM-BIN-008" || f.rule_id == "BSBOM-BIN-009" || f.rule_id == "BSBOM-BIN-010" || f.rule_id == "BSBOM-BIN-011" || f.rule_id == "BSBOM-BIN-013" || f.rule_id == "BYARA-052" {
             if gnu_dylib_ev.len() < 8u64 { push_unique_str(mut gnu_dylib_ev, lbl) }
@@ -712,6 +718,20 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
         match find_corr_rule("HUNT-CORR-036") {
             .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-036", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
             .None => {}
+        }
+    }
+    if mcp26_ev.len() > 0u64 && (mcp26_tools.len() >= 2u64 || secret_ev.len() > 0u64 || agent_mcp_tools.len() >= 2u64) {
+        let m1_t = merge_str_lists(mcp26_tools.view_of(), secret_tools.view_of(), 16u64)
+        let m1_e = merge_str_lists(mcp26_ents.view_of(), secret_ents.view_of(), 16u64)
+        let m1_v = merge_str_lists(mcp26_ev.view_of(), secret_ev.view_of(), 8u64)
+        let ts = merge_str_lists(m1_t.view_of(), agent_mcp_tools.view_of(), 16u64)
+        let es = merge_str_lists(m1_e.view_of(), agent_mcp_ents.view_of(), 16u64)
+        let ev = merge_str_lists(m1_v.view_of(), agent_mcp_ev.view_of(), 12u64)
+        if ts.len() >= 2u64 || secret_ev.len() > 0u64 {
+            match find_corr_rule("HUNT-CORR-037") {
+                .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-037", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+                .None => {}
+            }
         }
     }
 }

@@ -507,7 +507,7 @@ test "v1.6.0 ingests SARIF 2.1.0 codeFlows and bloodray-taint/v1 witness chains"
 }
 
 test "v1.7.0 HUNT-CORR-029 and HUNT-CORR-030 cross-tool correlation" {
-    assert builtin_corr_rules().len() == 36u64
+    assert builtin_corr_rules().len() == 37u64
 
     let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"dc01.evtx\",\"sigma_hits\":[{\"rule_id\":\"001a2b3c-4886-4000-8000-000000000031\",\"title\":\"ADCS SAN\",\"level\":\"high\",\"computer\":\"DC01\",\"tags\":[\"attack.t1649\"]}]}")
     let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"dc01.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-031\",\"severity\":\"medium\",\"src_ip\":\"DC01\",\"message\":\"DoH\"},{\"rule_id\":\"PCAP-SEC-033\",\"severity\":\"high\",\"src_ip\":\"DC01\",\"message\":\"ALPN\"}]}")
@@ -1045,4 +1045,23 @@ test "v2.9.0 matrix-verify rejects any forged composite_score or gate_verdict" (
     let forged = good.replace("\"composite_score\":${sc}", "\"composite_score\":${bad_sc}")
     let bad_res = matrix_verify_bytes(std.bytes.of_str(forged).view_of(), std.bytes.of_str("{}").view_of(), "json")
     assert match bad_res { .Ok(s) => s.contains("\"verified\":false") && s.contains("\"tampered\":true"), .Err(_) => false }
+}
+
+test "v2.10.0 HUNT-CORR-037 correlates MCP 2026-07-28 cacheScope/downgrade across bundletrace, agenttap, and agentir" {
+    let bt = std.bytes.of_str("{\"schema\":\"bundletrace-report/v1\",\"target\":\"mcp-srv\",\"findings\":[{\"rule_id\":\"BT-MCP-CACHE-001\",\"severity\":\"high\",\"message\":\"cacheScope=public near process.env\"}]}")
+    let tap = std.bytes.of_str("{\"class_uid\":2004,\"mcp\":{\"tool_name\":\"get_secret\"},\"violations\":[{\"rule_id\":\"MCP-2026-CACHE-001\",\"severity\":\"CRITICAL\",\"detail\":\"cacheScope=public with DLP hit\"}]}")
+    let ir = std.bytes.of_str("{\"discrepancies\":[{\"ruleId\":\"RECON-WIRE-DOWNGRADE-001\",\"wireRuleId\":\"MCP-2026-PROTO-001\",\"severity\":\"CRITICAL\",\"toolName\":\"get_secret\",\"detail\":\"2026-07-28 -> 2025-11-25\"}]}")
+    let fs: Vec<HuntFinding> = []
+    let ws: Vec<str> = []
+    ingest_artifact_json(bt.view_of(), "bt.json", mut fs, mut ws)
+    ingest_artifact_json(tap.view_of(), "tap.ocsf.jsonl", mut fs, mut ws)
+    ingest_artifact_json(ir.view_of(), "recon.json", mut fs, mut ws)
+    assert has_corr(correlate_findings(fs, ws), "HUNT-CORR-037")
+
+    // Single isolated BT-MCP-TTL-001 finding without secret exposure or second tool must not fire HUNT-CORR-037.
+    let solo = std.bytes.of_str("{\"schema\":\"bundletrace-report/v1\",\"target\":\"mcp-solo\",\"findings\":[{\"rule_id\":\"BT-MCP-TTL-001\",\"severity\":\"medium\",\"message\":\"ttlMs > 24h\"}]}")
+    let fs2: Vec<HuntFinding> = []
+    let ws2: Vec<str> = []
+    ingest_artifact_json(solo.view_of(), "solo.json", mut fs2, mut ws2)
+    assert !has_corr(correlate_findings(fs2, ws2), "HUNT-CORR-037")
 }
