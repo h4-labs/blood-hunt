@@ -1,6 +1,6 @@
 Package {
     name: "blood_hunt_core"
-    version: "2.12.0"
+    version: "2.13.0"
     caps: []
     test_caps: []
 }

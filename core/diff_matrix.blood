@@ -1153,17 +1153,107 @@ pub fn emit_diff_matrix_junit(m: DiffMatrixReport) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
+pub fn is_valid_sha256_hex(s: str) -> bool {
+    if s.len() != 64u64 { return false }
+    let bs = std.bytes.of_str(s)
+    for i in 0u64..64u64 {
+        let b = bs[i]
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
+        if !ok { return false }
+    }
+    true
+}
+
+@derive(Copy)
+pub enum IntotoDigestMode {
+    StrictHex64
+    AllowAny
+}
+
+fn push_intoto_subject(mut out: std.bytes.Bytes, first: bool, name: str, digest: str, mode: IntotoDigestMode) -> bool {
+    let strict = match mode { .StrictHex64 => true, .AllowAny => false }
+    if strict && !is_valid_sha256_hex(digest) { return first }
+    if !first { out.push_byte(44u8) }
+    out.push_str("{\"name\":")
+    push_json_str(mut out, name)
+    out.push_str(",\"digest\":{\"sha256\":")
+    push_json_str(mut out, digest)
+    out.push_str("}}")
+    false
+}
+
+fn push_intoto_domain_obj(mut out: std.bytes.Bytes, d: DomainDiffEntry) {
+    out.push_str("{\"domain\":")
+    push_json_str(mut out, d.domain)
+    out.push_str(",\"tool\":")
+    push_json_str(mut out, d.tool)
+    out.push_str(",\"present\":${d.present},\"verdict\":")
+    push_json_str(mut out, d.verdict)
+    out.push_str(",\"claimedVerdict\":")
+    push_json_str(mut out, d.claimed_verdict)
+    out.push_str(",\"verdictOverridden\":${d.verdict_overridden},\"gateState\":")
+    push_json_str(mut out, d.gate_state)
+    out.push_str(",\"regressionScore\":${d.regression_score},\"introducedCount\":${d.introduced_count},\"fixedCount\":${d.fixed_count},\"persistedCount\":${d.persisted_count},\"sha256\":")
+    push_json_str(mut out, d.sha256)
+    out.push_str("}")
+}
+
+/// Emits an in-toto Statement v1 envelope (`https://in-toto.io/Statement/v1`) for the 8-domain gate matrix.
+pub fn emit_diff_matrix_intoto(m: DiffMatrixReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[")
+    let first = push_intoto_subject(mut out, true, "blood-hunt-diff-matrix/v1", m.bundle_sha256, .StrictHex64)
+    for d in m.domains {
+        if d.present {
+            first = push_intoto_subject(mut out, first, "${d.domain}:${d.tool}", d.sha256, .StrictHex64)
+        }
+    }
+    for d in m.extra_domains {
+        if d.present {
+            first = push_intoto_subject(mut out, first, "${d.domain}:${d.tool}", d.sha256, .StrictHex64)
+        }
+    }
+    out.push_str("],\"predicateType\":\"https://h4-labs.github.io/blood-hunt/predicates/diff-matrix/v1\",\"predicate\":{\"producer\":{\"name\":\"blood-hunt\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"coreCaps\":[]},\"gateVerdict\":")
+    push_json_str(mut out, m.gate_verdict)
+    out.push_str(",\"coverage\":")
+    push_json_str(mut out, m.coverage)
+    out.push_str(",\"requireAll\":${m.require_all},\"domainsReported\":${m.domains_reported},\"domainsMissing\":${m.domains_missing},\"domainsRegressed\":${m.domains_regressed},\"domainsImproved\":${m.domains_improved},\"domainsClear\":${m.domains_clear},\"totalIntroduced\":${m.total_introduced},\"totalFixed\":${m.total_fixed},\"totalPersisted\":${m.total_persisted},\"maxScore\":${m.max_score},\"compositeScore\":${m.composite_score},\"bundleSha256\":")
+    push_json_str(mut out, m.bundle_sha256)
+    out.push_str(",\"warnings\":[")
+    for i in 0u64..m.warnings.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        push_json_str(mut out, m.warnings[i])
+    }
+    out.push_str("],\"domains\":[")
+    let df = true
+    for d in m.domains {
+        if !df { out.push_byte(44u8) }
+        df = false
+        push_intoto_domain_obj(mut out, d)
+    }
+    for d in m.extra_domains {
+        if !df { out.push_byte(44u8) }
+        df = false
+        push_intoto_domain_obj(mut out, d)
+    }
+    out.push_str("]}}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
 pub fn render_diff_matrix(m: DiffMatrixReport, fmt: str) -> Result<str, str> {
     match std.text.ascii_lower_str(fmt.trim().clone()) {
         "json" => .Ok(emit_diff_matrix_json(m))
         "svg" => .Ok(emit_diff_matrix_svg(m))
         "sarif" => .Ok(emit_diff_matrix_sarif(m))
         "junit" => .Ok(emit_diff_matrix_junit(m))
+        "intoto" => .Ok(emit_diff_matrix_intoto(m))
         "md" => .Ok(emit_diff_matrix_md(m))
         "markdown" => .Ok(emit_diff_matrix_md(m))
         "summary" => .Ok(emit_diff_matrix_summary(m))
         "text" => .Ok(emit_diff_matrix_summary(m))
-        _ => .Err("unsupported diff-matrix format '$fmt' (expected summary|json|md|svg|sarif|junit)")
+        _ => .Err("unsupported diff-matrix format '$fmt' (expected summary|json|md|svg|sarif|junit|intoto)")
     }
 }
 
