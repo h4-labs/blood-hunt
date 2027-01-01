@@ -285,3 +285,55 @@ pub fn check_graph_diff_conservation_model(enforce: bool) -> ModelResult {
     }
     ModelResult { states_checked: states, violated: violated }
 }
+
+// Verifies 5-Domain Security Gate Matrix conservation, score bounds, and fail-closed BLOCK semantics.
+pub fn check_diff_matrix_gate_model(enforce: bool) -> ModelResult {
+    let states: u64 = 0u64
+    let violated = false
+    let reg_e = DomainDiffEntry {
+        domain: "malware-yara", label: "Malware YARA", tool: "blood-yara",
+        schema: "blood-yara-diff/v1", source_file: "y.json", base_ref: "a", head_ref: "b",
+        sha256: "00", present: true, verdict: "regressed", gate_state: "regressed",
+        regression_score: 450u64, introduced_count: 1u64, fixed_count: 0u64, persisted_count: 0u64,
+        extra_metric: "RWX 0->1", highlights: []
+    }
+    let imp_e = DomainDiffEntry {
+        domain: "binary-taint", label: "Binary Taint", tool: "bloodray",
+        schema: "bloodray-taint-diff/v1", source_file: "t.json", base_ref: "a", head_ref: "b",
+        sha256: "11", present: true, verdict: "remediated", gate_state: "improved",
+        regression_score: 0u64, introduced_count: 0u64, fixed_count: 1u64, persisted_count: 0u64,
+        extra_metric: "", highlights: []
+    }
+    let clr_e = DomainDiffEntry {
+        domain: "supply-chain", label: "Supply Chain", tool: "blood-sbom",
+        schema: "blood-sbom-diff/v1", source_file: "s.json", base_ref: "a", head_ref: "b",
+        sha256: "22", present: true, verdict: "clear", gate_state: "clear",
+        regression_score: 0u64, introduced_count: 0u64, fixed_count: 0u64, persisted_count: 0u64,
+        extra_metric: "", highlights: []
+    }
+    let reg_e2 = DomainDiffEntry {
+        domain: "endpoint-evtx", label: "Endpoint EVTX", tool: "blood-evtx",
+        schema: "blood-evtx-diff/v1", source_file: "e.json", base_ref: "a", head_ref: "b",
+        sha256: "33", present: true, verdict: "regressed", gate_state: "regressed",
+        regression_score: 800u64, introduced_count: 2u64, fixed_count: 0u64, persisted_count: 0u64,
+        extra_metric: "", highlights: []
+    }
+    let cases: Vec<(Vec<DomainDiffEntry>, bool, str)> = [
+        ([], false, "PASS")
+        ([], true, "BLOCK")
+        ([imp_e.clone(), clr_e.clone()], false, "PASS")
+        ([imp_e.clone(), clr_e.clone()], true, "BLOCK")
+        ([reg_e.clone(), imp_e.clone()], false, "BLOCK")
+        ([reg_e.clone(), reg_e2], false, "BLOCK")
+    ]
+    for cs in cases {
+        states += 1u64
+        let m = build_diff_matrix(cs.0, [], cs.1)
+        let obs_gate = if enforce { m.gate_verdict } else { "PASS" }
+        if obs_gate != cs.2 { violated = true }
+        if m.domains_reported + m.domains_missing != 5u64 { violated = true }
+        if m.domains_regressed + m.domains_improved + m.domains_clear != m.domains_reported { violated = true }
+        if m.composite_score > 1000u64 || m.composite_score < m.max_score { violated = true }
+    }
+    ModelResult { states_checked: states, violated: violated }
+}

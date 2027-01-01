@@ -1,11 +1,11 @@
 Package {
     name: "blood_hunt_wasm"
-    version: "2.3.0"
+    version: "2.4.0"
     deps: [
         Dep { name: "blood_hunt_core", source: .Path { path: "../core" }, caps: [] }
     ]
     caps: []
     ffi: Ffi {
-        symbols: ["bhunt_correlate", "bhunt_diff"]
+        symbols: ["bhunt_correlate", "bhunt_diff", "bhunt_diff_matrix"]
     }
 }

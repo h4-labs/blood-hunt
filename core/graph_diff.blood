@@ -888,8 +888,8 @@ pub fn emit_graph_diff_navigator_json(d: GraphDiff) -> str {
         if i > 0u64 { out.push_byte(44u8) }
         let tid = sorted[i]
         let sc = try { score_map.get(tid.clone())? } catch { std.NotFound { .. } => 0u64 }
-        let slug = match gd_map_get_str(tactic_map, tid.clone()) { .Some(s) => s, .None => "execution" }
-        let note = match gd_map_get_str(note_map, tid.clone()) { .Some(s) => s, .None => tid.clone() }
+        let slug = match gd_map_get_str(tactic_map, tid) { .Some(s) => s, .None => "execution" }
+        let note = match gd_map_get_str(note_map, tid) { .Some(s) => s, .None => tid.clone() }
         let col = if sc >= 100u64 { "#f85149" } else if sc >= 60u64 { "#d29922" } else { "#3fb950" }
         out.push_str("{\"techniqueID\":")
         push_json_str(mut out, tid)
