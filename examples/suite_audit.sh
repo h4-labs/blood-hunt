@@ -400,6 +400,7 @@ assert not any("unrecognized JSON report schema" in w for w in corr_rep.get("war
 print(f"suite_audit: real-binary MCP 2026-07-28 E2E verified (ocsf_lines={len(ocsf_lines)}, recon={sorted(recon_ids)}, corr=HUNT-CORR-037)")
 
 # Verify uniform in-toto Statement v1 output across all 6 updated flagship tools (strict 64-hex lowercase subject digests)
+import re
 intoto_specs = [
     ("blood-sbom-scan", [str(bin_dir / "blood-sbom"), "scan", str(bin_dir / "blood-hunt"), "--format", "intoto"], "/sbom-scan/v1"),
     ("blood-sbom-diff", [str(bin_dir / "blood-sbom"), "diff", str(d / "reports" / "blood-yara-sbom.json"), str(d / "reports" / "blood-hunt-sbom.json"), "--format", "intoto"], "/sbom-diff/v1"),
