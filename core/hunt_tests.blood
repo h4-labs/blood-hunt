@@ -505,3 +505,22 @@ test "v1.6.0 ingests SARIF 2.1.0 codeFlows and bloodray-taint/v1 witness chains"
     assert out2[0].tool == "bloodray" && out2[0].tags.contains("codeflow") && out2[0].tags.contains("cwe-78")
     assert out2[0].message.contains("flow: [source] main@0x117e: ret:getenv -> [call] route_cmd3@0x1169: arg0 -> run_cmd -> [sink] run_cmd@0x114d: system(arg0)")
 }
+
+test "v1.7.0 HUNT-CORR-029 and HUNT-CORR-030 cross-tool correlation" {
+    assert builtin_corr_rules().len() == 30u64
+
+    let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"dc01.evtx\",\"sigma_hits\":[{\"rule_id\":\"001a2b3c-4886-4000-8000-000000000031\",\"title\":\"ADCS SAN\",\"level\":\"high\",\"computer\":\"DC01\",\"tags\":[\"attack.t1649\"]}]}")
+    let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"dc01.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-031\",\"severity\":\"medium\",\"src_ip\":\"DC01\",\"message\":\"DoH\"},{\"rule_id\":\"PCAP-SEC-033\",\"severity\":\"high\",\"src_ip\":\"DC01\",\"message\":\"ALPN\"}]}")
+    let sbom = std.bytes.of_str("{\"schema\":\"blood-sbom-snapshot/v1\",\"root_name\":\"dc01.pkg\",\"findings\":[{\"rule_id\":\"BSBOM-FFI-007\",\"severity\":\"high\",\"message\":\"transitive allow_ffi\"}]}")
+    let yara = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"dc01.elf\",\"matches\":[{\"rule_id\":\"BYARA-RWX-001\",\"rule_name\":\"RWX\",\"severity\":\"high\",\"tags\":[\"attack.t1027\"]}]}")
+
+    let fs: Vec<HuntFinding> = []
+    let ws: Vec<str> = []
+    ingest_artifact_json(evtx.view_of(), "dc01.evtx.json", mut fs, mut ws)
+    ingest_artifact_json(pcap.view_of(), "dc01.pcap.json", mut fs, mut ws)
+    ingest_artifact_json(sbom.view_of(), "dc01.sbom.json", mut fs, mut ws)
+    ingest_artifact_json(yara.view_of(), "dc01.yara.json", mut fs, mut ws)
+    let rep = correlate_findings(fs, ws)
+    assert has_corr(rep, "HUNT-CORR-029")
+    assert has_corr(rep, "HUNT-CORR-030")
+}

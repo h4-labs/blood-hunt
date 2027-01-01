@@ -198,6 +198,20 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             description: "Links unauthenticated Elasticsearch (`PCAP-SEC-029`) or cleartext Kubernetes API (`PCAP-SEC-030`) traffic with binary RPATH/linker-option hijack surfaces (`BRAY032`, `BSBOM-BIN-010/011`), cloud secrets, or C2 telemetry."
             remediation: "Enable TLS + auth on Elasticsearch and Kubernetes API, remove insecure ports, fix unsafe RPATH/DT_RPATH entries, and rotate exposed tokens."
         },
+        CorrRuleDoc {
+            id: "HUNT-CORR-029", title: "ADCS / Kerberos Abuse + Encrypted/DGA DNS Egress"
+            severity: .Critical
+            tags: ["kill-chain", "ad", "kerberos", "dns", "attack.privilege-escalation", "attack.t1649", "attack.t1071.004"]
+            description: "Links ADCS/Kerberos escalation or crypto-capability gaps (`001a2b3c-4886-*`, `BYARA-053`, `BSBOM-CRYPTO-005`) with DoH/DGA/AXFR/TXT DNS egress (`PCAP-SEC-031/034/035/036`)."
+            remediation: "Audit ADCS templates (ESC1-ESC8), require EPA/PKINIT, enforce monitored internal DNS resolvers, and block unauthorized AXFR/TXT egress."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-030", title: "Supply-Chain FFI / Install-Hook + RWX or In-Memory Execution"
+            severity: .Critical
+            tags: ["kill-chain", "supply-chain", "memory", "rwx", "attack.initial-access", "attack.t1195.002", "attack.t1620"]
+            description: "Links FFI capability-forwarding or package install-hook droppers (`BSBOM-FFI-007`, `BYARA-055`) with RWX binaries, eBPF/reflective loaders (`BYARA-RWX-001`, `BYARA-054`, `BYARA-056`), or anomalous TLS channels (`PCAP-SEC-032/033`)."
+            remediation: "Disable untrusted install scripts, audit transitive FFI capability grants, enforce W^X protections, and inspect outbound non-web TLS ALPN traffic."
+        },
     ]
 }
 

@@ -5,7 +5,7 @@ Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain co
 - **Core isolation:** `core/` and `wasm/` declare `deps: []`, `caps: []`, `test_caps: []`.
 - **Minimal CLI & MCP authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]`. Zero `.Net`, zero `.Process`, zero `allow_ffi` (verified by `9/9` compile-time `service_wiring` leak controls).
 - **Zero-import WASM32 Incident Studio:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`0` host imports, strict CSP, zero external requests) — includes a **one-click 6-tool Demo Incident Case**, interactive clickable **SVG Kill-Chain Attack Graph** (`Tools -> Correlated Chains -> Entities`), **Entity Swimlane Timeline**, **Chain-of-Custody SHA-256 Manifest**, Global vs Entity-Scoped toggle, and direct offline **HTML Dossier** download.
-- **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v1.6.0` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier, ATT&CK Navigator v4.5 layer & tactics/blast-radius JSON outputs, JUnit XML (`--format junit`), `--exclude-rule` / `--baseline` delta gating, and `--fail-on` CI gating.
+- **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v1.7.0` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier, ATT&CK Navigator v4.5 layer & tactics/blast-radius JSON outputs, JUnit XML (`--format junit`), `--exclude-rule` / `--baseline` delta gating, and `--fail-on` CI gating.
 - **Verification (`v1.6.0`):** `blood check`, `blood lint` (`0` errors, `0` warnings), `19/19` uncached tests (incl. SARIF 2.1.0 `codeFlows` & `bloodray-taint/v1` witness chain ingestion), `--seeds 20` fuzzing, `9/9` compile-time capability leak controls, `8/8` formal state-machine models with mutant proofs, `18/18` streaming stdio MCP `2026-07-28` checks (`10` tools, live reply before EOF + JUnit XML), reproducible dual `wasm32-unknown-unknown --emit cdylib --release` build (`599,186 B`, `0` host imports, SHA-256 `3e7ab8ec8c6fe453539ba77c0d75fefe04dfc22319e279fe1115f5d00d10e36e`), release CLI `764,160 B`, and `6/6` Node.js `wasm32` runtime tests.
 
 > **Note:** Chain-of-custody SHA-256 digests use pre-alpha Blood `std.crypto.sha256` for provenance and change detection, not cryptographic compliance certification.
@@ -40,6 +40,8 @@ Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain co
 - `HUNT-CORR-026` — OT / Container / Datastore Exposure + Supply-Chain or Cloud Secret Compromise (`Critical`)
 - `HUNT-CORR-027` — WinRM / DCOM Lateral Movement + Hive Dump or Cleartext Management Chain (`Critical`)
 - `HUNT-CORR-028` — Exposed Elasticsearch / Cleartext K8s API + Binary Hijack or Secret Compromise (`Critical`)
+- `HUNT-CORR-029` — ADCS / Kerberos Abuse + Encrypted/DGA DNS Egress (`Critical`)
+- `HUNT-CORR-030` — Supply-Chain FFI / Install-Hook + RWX or In-Memory Execution (`Critical`)
 
 ## Supported Inputs
 
@@ -66,7 +68,7 @@ blood-hunt mcp
 ## GitHub Action
 
 ```yaml
-- uses: h4-labs/blood-hunt@v1.6.0
+- uses: h4-labs/blood-hunt@v1.7.0
   with:
     paths: "sbom.sarif evtx.json pcap.json yara.json"
     scope: entity
