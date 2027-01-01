@@ -53,15 +53,15 @@ fetch_blood_tool bloodray   v9.3.0  bloodray
 fetch_blood_tool blood-evtx v0.14.0 blood-evtx
 fetch_blood_tool blood-pcap v0.14.0 blood-pcap
 fetch_blood_tool blood-yara v0.13.0 blood-yara
-fetch_blood_tool blood-hunt v2.9.0  blood-hunt
+fetch_blood_tool blood-hunt v2.10.0 blood-hunt
 if [ "$(uname -m)" = "x86_64" ]; then
-  fetch_bundletrace v0.18.0
+  fetch_bundletrace v0.19.0
 else
   echo "suite_audit: bundletrace prebuilt Linux binary requires x86_64" >&2
   exit 1
 fi
-fetch_go_tool agentir  v0.14.0 agentir
-fetch_go_tool agenttap v0.16.0 agenttap
+fetch_go_tool agentir  v0.15.0 agentir
+fetch_go_tool agenttap v0.17.0 agenttap
 
 # Scan the real blood-hunt Linux ELF64 binary with blood-sbom, bloodray, and blood-yara
 "${BIN_DIR}/blood-sbom" scan "${BIN_DIR}/blood-hunt" --format sarif > "$OUT_DIR/reports/blood-hunt-sbom.sarif"

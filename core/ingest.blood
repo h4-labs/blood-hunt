@@ -29,15 +29,25 @@ fn enrich_rule_tags(tool: str, rid: str, mut tags: Vec<str>) {
         if !tags.contains("binary") { tags.push("binary") }
         if !tags.contains("supply-chain") { tags.push("supply-chain") }
     }
-    if r_up.starts_with("BT-SC-") || r_up.starts_with("BT-AI-") || t_low == "bundletrace" {
+    if r_up.starts_with("BT-SC-") || r_up.starts_with("BT-AI-") || r_up.starts_with("BT-MCP-") || t_low == "bundletrace" {
         if !tags.contains("supply-chain") { tags.push("supply-chain") }
-        if r_up.contains("SCRIPT-003") || r_up.contains("SCRIPT-004") || r_up.starts_with("BT-AI-") {
+        if r_up.contains("SCRIPT-003") || r_up.contains("SCRIPT-004") || r_up.starts_with("BT-AI-") || r_up.starts_with("BT-MCP-") {
             if !tags.contains("ai-agent") { tags.push("ai-agent") }
         }
+        if r_up.starts_with("BT-MCP-") {
+            if !tags.contains("mcp") { tags.push("mcp") }
+            if !tags.contains("mcp-2026") { tags.push("mcp-2026") }
+        }
     }
-    if r_up.starts_with("MCP-") || r_up.starts_with("DLP-") || r_up.starts_with("AGENTIR-") || t_low == "agenttap" || t_low == "agentir" {
+    if r_up.starts_with("MCP-") || r_up.starts_with("DLP-") || r_up.starts_with("AGENTIR-") || r_up.starts_with("RECON-WIRE-") || t_low == "agenttap" || t_low == "agentir" {
         if !tags.contains("ai-agent") { tags.push("ai-agent") }
-        if r_up.starts_with("MCP-") && !tags.contains("mcp") { tags.push("mcp") }
+        if (r_up.starts_with("MCP-") || r_up.starts_with("RECON-WIRE-")) && !tags.contains("mcp") { tags.push("mcp") }
+        if (r_up.starts_with("MCP-2026-") || r_up == "RECON-WIRE-DOWNGRADE-001" || r_up == "RECON-WIRE-CACHELEAK-001") && !tags.contains("mcp-2026") {
+            tags.push("mcp-2026")
+        }
+        if (r_up == "MCP-2026-CACHE-001" || r_up == "RECON-WIRE-CACHELEAK-001") && !tags.contains("secrets") {
+            tags.push("secrets")
+        }
         if (r_up.starts_with("DLP-") || r_up.contains("LEAK") || r_up.contains("CRED")) && !tags.contains("secret") {
             tags.push("secret")
             tags.push("attack.t1552")
@@ -970,7 +980,37 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
         return
     }
 
-    // 7. bundletrace / agentir / agenttap JSON reports & OCSF 1.3 events
+    // 7. bundletrace / agentir / agenttap JSON reports, reconcile reports & OCSF 1.3 events
+    if j_opt(root, "discrepancies").is_some() {
+        match j_opt(root, "discrepancies") {
+            .Some(dc) => {
+                let dcur = dc
+                loop (di: u64 = 0u64) {
+                    if di >= MAX_FINDINGS || out.len() >= MAX_FINDINGS { break }
+                    let d = match j_next_elem(mut dcur) { .Some(x) => x, .None => break }
+                    let rid = pick_nonempty(j_str(d, "ruleId"), j_str(d, "rule_id"))
+                    let tool_nm = pick_nonempty(j_str(d, "toolName"), j_str(d, "tool_name"))
+                    let art_v = pick_nonempty(tool_nm, pick_nonempty(j_str(d, "endpointSource"), source_name))
+                    let tgs: Vec<str> = ["ai-agent", "reconcile"]
+                    enrich_rule_tags("agentir", rid, mut tgs)
+                    out.push(HuntFinding {
+                        tool: "agentir"
+                        source_file: source_name.clone()
+                        rule_id: rid
+                        severity: parse_severity(j_str(d, "severity"))
+                        artifact: art_v.clone()
+                        entity: normalize_entity(art_v)
+                        timestamp: pick_nonempty(j_str(d, "wireEventTime"), j_str(d, "timestamp"))
+                        message: j_str(d, "detail")
+                        tags: tgs
+                    })
+                    continue(di + 1u64)
+                }
+            }
+            .None => {}
+        }
+        return
+    }
     if schema.starts_with("bundletrace") || schema.starts_with("agentir") || schema.starts_with("agenttap") || j_opt(root, "class_uid").is_some() {
         let inferred = if schema.starts_with("bundletrace") { "bundletrace" }
             else if schema.starts_with("agentir") { "agentir" }
@@ -1012,24 +1052,54 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                 }
             }
             .None => {
-                // Single OCSF event object
-                let rid = j_str(root, "finding_id")
-                let rid_v = if rid.len() > 0u64 { rid } else { j_str(root, "rule_id") }
-                let msg = j_str(root, "message")
-                let tgs: Vec<str> = ["ai-agent"]
-                enrich_rule_tags(inferred, rid_v, mut tgs)
-                if rid_v.len() > 0u64 || msg.len() > 0u64 {
-                    out.push(HuntFinding {
-                        tool: inferred
-                        source_file: source_name.clone()
-                        rule_id: if rid_v.len() > 0u64 { rid_v } else { "OCSF-EVENT" }
-                        severity: parse_severity(j_str(root, "severity"))
-                        artifact: tgt_val
-                        entity: tgt_ent
-                        timestamp: j_str(root, "time_dt")
-                        message: msg
-                        tags: tgs
-                    })
+                match j_opt(root, "violations") {
+                    .Some(vc) => {
+                        let mcp_tool = match j_opt(root, "mcp") { .Some(mc) => j_str(mc, "tool_name"), .None => "" }
+                        let art_v = pick_nonempty(mcp_tool, tgt_val)
+                        let ev_ts = pick_nonempty(j_str(root, "time_iso"), j_str(root, "time_dt"))
+                        let vcur = vc
+                        loop (vi: u64 = 0u64) {
+                            if vi >= MAX_FINDINGS || out.len() >= MAX_FINDINGS { break }
+                            let v = match j_next_elem(mut vcur) { .Some(x) => x, .None => break }
+                            let rid_v = pick_nonempty(j_str(v, "rule_id"), "OCSF-VIOLATION")
+                            let msg = pick_nonempty(j_str(v, "detail"), j_str(v, "title"))
+                            let tgs: Vec<str> = ["ai-agent"]
+                            enrich_rule_tags(inferred, rid_v, mut tgs)
+                            out.push(HuntFinding {
+                                tool: inferred.clone()
+                                source_file: source_name.clone()
+                                rule_id: rid_v
+                                severity: parse_severity(j_str(v, "severity"))
+                                artifact: art_v.clone()
+                                entity: normalize_entity(art_v)
+                                timestamp: ev_ts.clone()
+                                message: msg
+                                tags: tgs
+                            })
+                            continue(vi + 1u64)
+                        }
+                    }
+                    .None => {
+                        // Single OCSF event object
+                        let rid = j_str(root, "finding_id")
+                        let rid_v = if rid.len() > 0u64 { rid } else { j_str(root, "rule_id") }
+                        let msg = j_str(root, "message")
+                        let tgs: Vec<str> = ["ai-agent"]
+                        enrich_rule_tags(inferred, rid_v, mut tgs)
+                        if rid_v.len() > 0u64 || msg.len() > 0u64 {
+                            out.push(HuntFinding {
+                                tool: inferred
+                                source_file: source_name.clone()
+                                rule_id: if rid_v.len() > 0u64 { rid_v } else { "OCSF-EVENT" }
+                                severity: parse_severity(j_str(root, "severity"))
+                                artifact: tgt_val
+                                entity: tgt_ent
+                                timestamp: j_str(root, "time_dt")
+                                message: msg
+                                tags: tgs
+                            })
+                        }
+                    }
                 }
             }
         }

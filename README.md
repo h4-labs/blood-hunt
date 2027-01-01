@@ -5,12 +5,12 @@ Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain co
 - **Core isolation:** `core/` and `wasm/` declare `deps: []`, `caps: []`, `test_caps: []`.
 - **Minimal CLI & MCP authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]`. Zero `.Net`, zero `.Process`, zero `allow_ffi` (verified by `9/9` compile-time `service_wiring` leak controls).
 - **Zero-import WASM32 Incident Studio:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`0` host imports, strict CSP, zero external requests) — includes a **one-click 6-tool Demo Incident Case**, interactive clickable **SVG Kill-Chain Attack Graph** (`Tools -> Correlated Chains -> Entities`), **Entity Swimlane Timeline**, **Chain-of-Custody SHA-256 Manifest**, **8-Domain Gate Matrix**, **Matrix Trajectory (`bhunt_matrix_diff`) with one-click Tamper Simulation**, Global vs Entity-Scoped toggle, and direct offline **HTML Dossier** download.
-- **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v2.8.0` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier, Attack Graph JSON (`attack-graph`), ATT&CK Navigator v4.5 layer & tactics/blast-radius JSON outputs, JUnit XML (`--format junit`), `--exclude-rule` / `--baseline` delta gating, and `--fail-on` CI gating.
-- **Verification (`v2.8.0`):** `blood check --all-errors` (`blood 0.0.30`), `blood lint --json` (`0/0/0` errors/warnings/advice), `32/32` tests (`5/5` `--seeds 20` incl. iterative Tarjan vs naive cut oracle, `GraphDiff` conservation/antisymmetry, 8-domain `diff-matrix` conservation/monotonicity, `matrix-diff` conservation/antisymmetry `std.Tape` property tests, SARIF 2.1.0 / JUnit XML / `verdict_overridden` anti-forgery verification, and `agentir-diff/v1` + `agenttap-diff/v1` + `HUNT-CORR-036`), `13/13` formal state-machine models with mutant proofs, `30/30` streaming stdio MCP `2026-07-28` checks (`14` tools, `36` rules, `HUNT-CORR-001..036`), reproducible dual `wasm32-unknown-unknown --emit cdylib --release` build (`1,203,768 B`, `0` host imports, SHA-256 `6edd38433e6672b8acda8492ad54e99c0f7bab6f753de438a19c04f8fa1906b0`), `9/9` Node.js `wasm32` runtime tests (incl. `bhunt_diff`, 8-domain `bhunt_diff_matrix`, and release-over-release `bhunt_matrix_diff`), and live 8-tool E2E gate proof (`bloodray v9.2.1`, `blood-sbom v1.9.0`, `blood-evtx v0.13.0`, `blood-pcap v0.13.0`, `blood-yara v0.12.0`, `bundletrace v0.17.0`, `agentir v0.14.0`, `agenttap v0.16.0`).
+- **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v2.10.0` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier, Attack Graph JSON (`attack-graph`), ATT&CK Navigator v4.5 layer & tactics/blast-radius JSON outputs, JUnit XML (`--format junit`), `--exclude-rule` / `--baseline` delta gating, and `--fail-on` CI gating.
+- **Verification (`v2.10.0`):** `blood check --all-errors` (`blood 0.0.30`), `blood lint --json` (`0/0/0` errors/warnings/advice), `35/35` tests (incl. `HUNT-CORR-037` across `bundletrace`, `agenttap` OCSF `violations[]`, and `agentir` `discrepancies[]`, iterative Tarjan vs naive cut oracle, `GraphDiff`, 8-domain `diff-matrix`, `matrix-diff`, and `matrix-verify` `std.Tape` property tests), `14/14` formal state-machine models with mutant proofs, `32/32` streaming stdio MCP `2026-07-28` checks (`15` tools, `37` rules, `HUNT-CORR-001..037`), `0`-import `wasm32-unknown-unknown --emit cdylib --release` build (`1,283,377 B`, `0` host imports, SHA-256 `9bb92e6fbb7fd965495e745748ecb74a2e165e31846aea81f5c73df8bda47d72`), Node.js `wasm32` runtime tests (incl. `bhunt_diff`, `bhunt_diff_matrix`, `bhunt_matrix_diff`, and `bhunt_matrix_verify`), and live weekly 9-tool cross-suite E2E audit (`h4-suite-audit.yml`).
 
 > **Note:** Chain-of-custody SHA-256 digests use pre-alpha Blood `std.crypto.sha256` for provenance and change detection, not cryptographic compliance certification.
 
-## Correlation Rules (`HUNT-CORR-001..036`)
+## Correlation Rules (`HUNT-CORR-001..037`)
 
 - `HUNT-CORR-001` — Execution + Network C2 Beaconing Chain (`Critical`)
 - `HUNT-CORR-002` — Credential Theft + Cleartext Exposure / Exfiltration (`Critical`)
@@ -48,6 +48,7 @@ Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain co
 - `HUNT-CORR-034` — Differential Network/JA4S + Endpoint/Malware Regression (`Critical`)
 - `HUNT-CORR-035` — Packaged JS/ASAR/IPC/WebMCP Regression + Cross-Domain Regression (`Critical`)
 - `HUNT-CORR-036` — AI-Agent Static/MCP Differential Regression + Cross-Domain Regression (`Critical`)
+- `HUNT-CORR-037` — MCP `2026-07-28` Protocol Downgrade or Shared-Cache Secret Exposure Chain (`Critical`)
 
 ## Supported Inputs
 
@@ -83,7 +84,7 @@ blood-hunt mcp
 ## GitHub Action
 
 ```yaml
-- uses: h4-labs/blood-hunt@v2.8.0
+- uses: h4-labs/blood-hunt@v2.10.0
   with:
     paths: "sbom.sarif evtx.json pcap.json yara.json"
     scope: entity
@@ -96,9 +97,9 @@ blood-hunt mcp
     fail-on: critical
 ```
 
-## Read-Only MCP Server (`2026-07-28`, 14 tools)
+## Read-Only MCP Server (`2026-07-28`, 15 tools)
 
-`hunt_correlate`, `hunt_ingest_summary`, `hunt_custody`, `hunt_navigator`, `hunt_tactics`, `hunt_attack_graph`, `hunt_diff`, `hunt_diff_matrix`, `hunt_matrix_diff`, `hunt_rules`, `hunt_tags`, `hunt_explain_rule`, `hunt_verify_models`, `hunt_mermaid`.
+`hunt_correlate`, `hunt_ingest_summary`, `hunt_custody`, `hunt_navigator`, `hunt_tactics`, `hunt_attack_graph`, `hunt_diff`, `hunt_diff_matrix`, `hunt_matrix_diff`, `hunt_matrix_verify`, `hunt_rules`, `hunt_tags`, `hunt_explain_rule`, `hunt_verify_models`, `hunt_mermaid`.
 
 ## License
 
@@ -106,4 +107,4 @@ Apache-2.0. See [LICENSE](LICENSE) and [SECURITY.md](SECURITY.md).
 
 ## Cross-Suite Self-Audit
 
-Run `bash examples/suite_audit.sh ./suite-audit-out` to fetch SHA-256-verified releases of `blood-sbom v1.9.0`, `bloodray v9.2.1`, `blood-evtx v0.13.0`, `blood-pcap v0.13.0`, `blood-yara v0.12.0`, `bundletrace v0.17.0`, `agentir v0.14.0`, `agenttap v0.16.0`, and `blood-hunt v2.8.0`, run both the correlation dossier and the 8-domain `diff-matrix --require-all` gate, and independently validate `matrix.json`, `matrix.sarif`, `matrix.svg`, and `matrix.junit.xml` (also scheduled weekly in `.github/workflows/h4-suite-audit.yml`).
+Run `bash examples/suite_audit.sh ./suite-audit-out` to fetch SHA-256-verified releases of `blood-sbom v1.10.0`, `bloodray v9.3.0`, `blood-evtx v0.14.0`, `blood-pcap v0.14.0`, `blood-yara v0.13.0`, `bundletrace v0.19.0`, `agentir v0.15.0`, `agenttap v0.17.0`, and `blood-hunt v2.10.0`, run the correlation dossier, 8-domain `diff-matrix --require-all` gate, and tamper-evident `matrix-verify` receipt (including forged-matrix negative control, exit `3`), and independently validate `matrix.json`, `matrix.sarif`, `matrix.svg`, `matrix.junit.xml`, and `matrix-receipt.*` (also scheduled weekly in `.github/workflows/h4-suite-audit.yml`).

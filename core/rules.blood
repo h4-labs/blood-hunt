@@ -254,6 +254,13 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             description: "Links a newly introduced `agentir-diff/v1` (RAG poisoning, hooks, redacted secret) or `agenttap-diff/v1` (unwrapped MCP server, shadowing, policy finding) regression with another AI-agent or host/network/binary/supply-chain differential regression."
             remediation: "Quarantine the modified agent config/hook or unwrapped MCP server, rotate any newly exposed credentials, verify remediation with `agentir diff` and `agenttap diff`, and re-run the 8-domain gate matrix."
         },
+        CorrRuleDoc {
+            id: "HUNT-CORR-037", title: "MCP 2026-07-28 Protocol Downgrade or Shared-Cache Secret Exposure Chain"
+            severity: .Critical
+            tags: ["kill-chain", "ai-agent", "mcp", "mcp-2026", "secrets", "attack.defense-evasion", "attack.credential-access", "attack.t1552", "cwe-524"]
+            description: "Correlates static (`bundletrace` `BT-MCP-CACHE-001`/`BT-MCP-TTL-001`), runtime (`agenttap` `MCP-2026-PROTO-001/002`/`MCP-2026-CACHE-001/002`), and reconciled endpoint (`agentir` `RECON-WIRE-DOWNGRADE-001`/`RECON-WIRE-CACHELEAK-001`) MCP `2026-07-28` downgrade or shared-cache secret findings with cross-tool corroboration or secret exposure."
+            remediation: "Set `cacheScope` to `private`/`none` with `ttlMs: 0` on secret-bearing MCP responses, enforce strict `2026-07-28` header/`_meta` version parity, and rotate any exposed tokens."
+        },
     ]
 }
 
