@@ -96,3 +96,23 @@ pub fn bhunt_matrix_verify(matrix_json: [u8], policy_json: [u8], fmt: [u8], mut 
     for i in 0u64..n { out_buf[i] = rbytes[i] }
     n.to_i32()
 }
+
+@export("bhunt_matrix_verify_sources")
+pub fn bhunt_matrix_verify_sources(matrix_json: [u8], source_bundle: [u8], policy_json: [u8], fmt: [u8], mut out_buf: [u8]) -> i32 {
+    let fmt_s = if fmt.len() == 0u64 { "json" } else { std.text.from_utf8_lossy(fmt) }
+    let result = match matrix_verify_with_sources_bytes(matrix_json, source_bundle, policy_json, fmt_s) {
+        .Ok(s) => s
+        .Err(e) => {
+            let b = std.bytes.Bytes.new()
+            b.push_str("{\"error\":")
+            push_json_str(mut b, e)
+            b.push_str("}")
+            std.text.from_utf8_lossy(b.view_of())
+        }
+    }
+    let rbytes = std.bytes.of_str(result)
+    let n = rbytes.len()
+    if n > out_buf.len() { return -(n.to_i32()) }
+    for i in 0u64..n { out_buf[i] = rbytes[i] }
+    n.to_i32()
+}

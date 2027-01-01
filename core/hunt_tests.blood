@@ -507,7 +507,7 @@ test "v1.6.0 ingests SARIF 2.1.0 codeFlows and bloodray-taint/v1 witness chains"
 }
 
 test "v1.7.0 HUNT-CORR-029 and HUNT-CORR-030 cross-tool correlation" {
-    assert builtin_corr_rules().len() == 37u64
+    assert builtin_corr_rules().len() == 38u64
 
     let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"dc01.evtx\",\"sigma_hits\":[{\"rule_id\":\"001a2b3c-4886-4000-8000-000000000031\",\"title\":\"ADCS SAN\",\"level\":\"high\",\"computer\":\"DC01\",\"tags\":[\"attack.t1649\"]}]}")
     let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"dc01.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-031\",\"severity\":\"medium\",\"src_ip\":\"DC01\",\"message\":\"DoH\"},{\"rule_id\":\"PCAP-SEC-033\",\"severity\":\"high\",\"src_ip\":\"DC01\",\"message\":\"ALPN\"}]}")
@@ -1086,4 +1086,51 @@ test "v2.11.0 real bundletrace schema_version JSON and multi-line OCSF JSONL ing
     let ws_ext: Vec<str> = []
     ingest_artifact_json(tap_jsonl.view_of(), "wire.log", mut fs_ext, mut ws_ext)
     assert ws_ext.len() == 0u64 && fs_ext.len() == 2u64
+}
+
+test "v2.12.0 rule tag parity, HUNT-CORR-038, and source-bound matrix attestation" {
+    // blood-pcap PCAP-SEC-031..036 native report tags
+    let pc = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"cap.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-031\",\"severity\":\"medium\",\"src_ip\":\"10.0.0.1\",\"message\":\"doh\"},{\"rule_id\":\"PCAP-SEC-034\",\"severity\":\"high\",\"src_ip\":\"10.0.0.1\",\"message\":\"dga\"},{\"rule_id\":\"PCAP-SEC-035\",\"severity\":\"high\",\"src_ip\":\"10.0.0.1\",\"message\":\"axfr\"},{\"rule_id\":\"PCAP-SEC-036\",\"severity\":\"medium\",\"src_ip\":\"10.0.0.1\",\"message\":\"txt\"}]}")
+    let pfs: Vec<HuntFinding> = []
+    let pws: Vec<str> = []
+    ingest_artifact_json(pc.view_of(), "cap.json", mut pfs, mut pws)
+    assert pfs.len() == 4u64
+    assert pfs[0].tags.contains("attack.t1071.004") && pfs[0].tags.contains("doh")
+    assert pfs[1].tags.contains("attack.t1568.002") && pfs[1].tags.contains("dga")
+    assert pfs[2].tags.contains("attack.t1119") && pfs[3].tags.contains("attack.t1048.003")
+
+    // HUNT-CORR-038: bundletrace BT-NATIVELOAD-001/BT-WEBMCP-001 + blood-sbom BSBOM-FFI-008
+    let bt = std.bytes.of_str("{\"schema_version\":\"1.0.0\",\"tool\":{\"name\":\"bundletrace\",\"version\":\"0.19.0\"},\"target\":\"app\",\"findings\":[{\"rule_id\":\"BT-NATIVELOAD-001\",\"severity\":\"high\",\"file\":\"loader.js\",\"message\":\"dlopen\"},{\"rule_id\":\"BT-WEBMCP-001\",\"severity\":\"medium\",\"file\":\"tools.js\",\"message\":\"webmcp\"}]}")
+    let sb = std.bytes.of_str("{\"schema\":\"blood-sbom-snapshot/v1\",\"root_name\":\"app\",\"findings\":[{\"rule_id\":\"BSBOM-FFI-008\",\"severity\":\"high\",\"file\":\"pkg.blood\",\"message\":\"reserved Ffi.links\"}]}")
+    let cfs: Vec<HuntFinding> = []
+    let cws: Vec<str> = []
+    ingest_artifact_json(bt.view_of(), "bt.json", mut cfs, mut cws)
+    ingest_artifact_json(sb.view_of(), "sb.json", mut cfs, mut cws)
+    assert cfs[0].tags.contains("ffi") && cfs[0].tags.contains("attack.t1574.006")
+    assert cfs[1].tags.contains("webmcp") && cfs[1].tags.contains("mcp")
+    assert cfs[2].tags.contains("ffi") && cfs[2].tags.contains("binary")
+    assert has_corr(correlate_findings(cfs, cws), "HUNT-CORR-038")
+
+    // Source-bound matrix verification catches rehashed metric forgery
+    let raw_src = "{\"schema\":\"blood-evtx-diff/v1\",\"base\":\"a.evtx\",\"head\":\"b.evtx\",\"verdict\":\"regressed\",\"regression_score\":250,\"introduced_count\":1,\"fixed_count\":0,\"persisted_count\":0,\"items\":[]}"
+    let src_bs = std.bytes.of_str(raw_src)
+    let src_e = match dm_parse_entry(src_bs.view_of(), "evtx-diff.json") { .Ok(e) => e, .Err(_) => { assert false; return } }
+    let ok_mx_j = emit_diff_matrix_json(build_diff_matrix([src_e.clone()], [], false))
+    let ok_res = matrix_verify_with_sources_bytes(std.bytes.of_str(ok_mx_j).view_of(), src_bs.view_of(), std.bytes.of_str("{\"require_sources\":true}").view_of(), "json")
+    match ok_res { .Ok(s) => assert s.contains("\"verified\":true") && s.contains("\"source_bound\":true") && s.contains("\"sources_matched\":1"), .Err(_) => assert false }
+    let lie_e = DomainDiffEntry {
+        domain: src_e.domain.clone(), label: src_e.label.clone(), tool: src_e.tool.clone(),
+        schema: src_e.schema.clone(), source_file: "evtx-diff.json", base_ref: "a.evtx", head_ref: "b.evtx",
+        sha256: src_e.sha256.clone(), present: true, claimed_verdict: "clear",
+        verdict: "clear", verdict_overridden: false, gate_state: "clear",
+        regression_score: 0u64, introduced_count: 0u64, fixed_count: 0u64, persisted_count: 0u64,
+        extra_metric: "", highlights: []
+    }
+    let lie_mx_j = emit_diff_matrix_json(build_diff_matrix([lie_e], [], false))
+    let bad_res = matrix_verify_with_sources_bytes(std.bytes.of_str(lie_mx_j).view_of(), src_bs.view_of(), std.bytes.of_str("{\"require_sources\":true}").view_of(), "sarif")
+    match bad_res { .Ok(s) => assert s.contains("\"verified\":false") && s.contains("\"MV-SOURCE-MISMATCH\""), .Err(_) => assert false }
+
+    let m15_ok = check_source_bound_matrix_model(true)
+    let m15_mut = check_source_bound_matrix_model(false)
+    assert !m15_ok.violated && m15_mut.violated
 }
