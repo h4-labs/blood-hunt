@@ -34,10 +34,10 @@ async function runCall(inputBytes, fmt) {
 }
 
 const rules = JSON.parse(await runCall(new Uint8Array(0), "rules"));
-assert.equal(rules.rules.length, 30);
+assert.equal(rules.rules.length, 32);
 const tags = JSON.parse(await runCall(new Uint8Array(0), "tags"));
 assert.ok(tags.tags.length >= 9);
-console.log(`PASS [2/6]: rules JSON (30 HUNT-CORR rules, ${tags.tags.length} tags)`);
+console.log(`PASS [2/6]: rules JSON (32 HUNT-CORR rules, ${tags.tags.length} tags)`);
 
 const bundle = [
   JSON.stringify({ schema: "blood-yara-report/v1", source: "host-a.bin", matches: [{ rule_id: "BYARA-001", rule_name: "Inject", severity: "critical", tags: ["attack.t1055"] }] }),
@@ -46,7 +46,7 @@ const bundle = [
 ].join("\x1e");
 const repGlobal = JSON.parse(await runCall(new TextEncoder().encode(bundle), "json"));
 assert.equal(repGlobal.schema, "blood-hunt-report/v1");
-assert.equal(repGlobal.version, "2.1.0");
+assert.equal(repGlobal.version, "2.2.0");
 assert.equal(repGlobal.bundle_sha256.length, 64);
 assert.equal(repGlobal.evidence_digests.length, 3);
 assert.ok(repGlobal.correlations.some((c) => c.rule_id === "HUNT-CORR-001"));
@@ -138,5 +138,16 @@ const diffMd = await runDiff(preG, postG, "md");
 assert.ok(diffMd.includes("## Attack-Graph Diff"));
 const diffErr = JSON.parse(await runDiff("{bad", postG, "json"));
 assert.ok(typeof diffErr.error === "string" && diffErr.error.length > 0);
-console.log("PASS [7/7]: bhunt_diff remediation proof JSON/SVG/MD + tamper-proof choke recomputation + XSS escape verified in 0-import wasm32");
+const diffNav = JSON.parse(await runDiff(preG, postG, "navigator"));
+assert.equal(diffNav.versions.layer, "4.5");
+assert.ok(diffNav.techniques.some((t) => t.techniqueID === "T1059" && t.color === "#3fb950"));
+const crossDiffBundle = [
+  JSON.stringify({ schema: "bloodray-taint-diff/v1", version: "9.2.1", path_a: "a.elf", path_b: "b.elf", flows: [{ state: "introduced", rule_id: "TAINT001", cwe: "CWE-78", severity: "critical", sink: "system", source: "param:rdi", func_after: "run_job" }] }),
+  JSON.stringify({ base: "a", head: "b.elf", net_new_caps_count: 1, widened_caps: ["net: +[Process]"], new_ffi: ["ffi_mod"], new_unaudited: [], new_binary_imports: [], new_high_findings: [] }),
+  JSON.stringify({ schema: "blood-evtx-report/v1", source: "b.evtx", sigma_hits: [{ rule_id: "S1", level: "high", computer: "b.elf", title: "cmd", tags: ["attack.t1059"] }] }),
+].join("\x1e");
+const crossRep = JSON.parse(await runCall(new TextEncoder().encode(crossDiffBundle), "json"));
+assert.ok(crossRep.correlations.some((c) => c.rule_id === "HUNT-CORR-031"));
+assert.ok(crossRep.correlations.some((c) => c.rule_id === "HUNT-CORR-032"));
+console.log("PASS [7/7]: bhunt_diff remediation proof JSON/SVG/MD/Navigator + cross-domain taint-diff/sbom-diff correlations (031/032) verified in 0-import wasm32");
 console.log("ALL WASM32 NODE RUNTIME TESTS PASSED");
