@@ -11,7 +11,7 @@ try:
     live.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 99, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}}) + "\n")
     live.stdin.flush()
     first = json.loads(live.stdout.readline())
-    assert first["id"] == 99 and first["result"]["serverInfo"]["version"] == "2.8.0", first
+    assert first["id"] == 99 and first["result"]["serverInfo"]["version"] == "2.9.0", first
     live.stdin.close()
     assert live.wait(timeout=10) == 0
 finally:
@@ -60,6 +60,8 @@ try:
     head_mx = json.dumps({"schema": "blood-hunt-diff-matrix/v1", "version": "2.8.0", "gate_verdict": "PASS", "coverage": "partial", "require_all": False, "domains_reported": 1, "domains_missing": 7, "composite_score": 0, "domains": [{"domain": "agent-mcp", "label": "MCP Runtime", "tool": "agenttap", "present": True, "claimed_verdict": "regressed", "verdict": "regressed", "regression_score": 100, "introduced_count": 1, "fixed_count": 0, "persisted_count": 0, "sha256": "bb"}]})
     reqs.append({"jsonrpc": "2.0", "id": 27, "method": "tools/call", "params": {"name": "hunt_matrix_diff", "arguments": {"baseline_json": base_mx, "current_json": head_mx, "format": "json"}}})
     reqs.append({"jsonrpc": "2.0", "id": 28, "method": "tools/call", "params": {"name": "hunt_matrix_diff", "arguments": {"baseline_json": base_mx, "current_json": head_mx, "format": "sarif"}}})
+    reqs.append({"jsonrpc": "2.0", "id": 29, "method": "tools/call", "params": {"name": "hunt_matrix_verify", "arguments": {"matrix_json": base_mx, "policy_json": "{\"min_coverage\":1,\"expect_gate\":\"PASS\"}", "format": "json"}}})
+    reqs.append({"jsonrpc": "2.0", "id": 30, "method": "tools/call", "params": {"name": "hunt_matrix_verify", "arguments": {"matrix_json": head_mx, "policy_json": "{\"require_all\":true}", "format": "sarif"}}})
     payload = "\n".join(json.dumps(r) for r in reqs) + "\n{bad json\n"
     proc = subprocess.run([BIN, "mcp"], input=payload, text=True, capture_output=True, check=True)
 finally:
@@ -67,11 +69,11 @@ finally:
         if os.path.exists(p): os.unlink(p)
 msgs = [json.loads(ln) for ln in proc.stdout.splitlines() if ln.strip()]
 by_id = {m.get("id"): m for m in msgs}
-assert len(msgs) == 29, len(msgs)
+assert len(msgs) == 31, len(msgs)
 assert by_id[1]["result"]["protocolVersion"] == "2026-07-28"
 assert by_id[1]["result"]["serverInfo"]["name"] == "blood-hunt"
-assert by_id[1]["result"]["serverInfo"]["version"] == "2.8.0"
-assert len(by_id[2]["result"]["tools"]) == 14
+assert by_id[1]["result"]["serverInfo"]["version"] == "2.9.0"
+assert len(by_id[2]["result"]["tools"]) == 15
 sarif = json.loads(by_id[3]["result"]["content"][0]["text"])
 assert sarif["version"] == "2.1.0" and len(sarif["runs"][0]["results"]) >= 1
 assert "Scope: entity" in by_id[4]["result"]["content"][0]["text"]
@@ -79,7 +81,7 @@ assert len(json.loads(by_id[5]["result"]["content"][0]["text"])["rules"]) == 36
 assert len(json.loads(by_id[6]["result"]["content"][0]["text"])["tags"]) >= 9
 assert "HUNT-CORR-009" in by_id[7]["result"]["content"][0]["text"]
 vm = json.loads(by_id[8]["result"]["content"][0]["text"])
-assert vm["ok"] is True and len(vm["models"]) == 13
+assert vm["ok"] is True and len(vm["models"]) == 14
 assert by_id[9]["result"]["content"][0]["text"].startswith("flowchart LR")
 cust = json.loads(by_id[13]["result"]["content"][0]["text"])
 assert cust["schema"] == "blood-hunt-custody/v1" and len(cust["bundle_sha256"]) == 64 and len(cust["artifacts"]) == len(PATHS)
@@ -116,8 +118,13 @@ assert mdj["schema"] == "blood-hunt-matrix-diff/v1" and mdj["trajectory_verdict"
 mdsarif = json.loads(by_id[28]["result"]["content"][0]["text"])
 md_rids = {r["ruleId"] for r in mdsarif["runs"][0]["results"]}
 assert {"MD-MATRIX-TAMPERED", "MD-NEW-REGRESSION"}.issubset(md_rids), md_rids
+mv_ok = json.loads(by_id[29]["result"]["content"][0]["text"])
+assert mv_ok["schema"] == "blood-hunt-matrix-receipt/v1" and mv_ok["verified"] is True and len(mv_ok["receipt_sha256"]) == 64
+mv_bad = json.loads(by_id[30]["result"]["content"][0]["text"])
+mv_rids = {r["ruleId"] for r in mv_bad["runs"][0]["results"]}
+assert mv_bad["runs"][0]["properties"]["verified"] is False and {"MV-MATRIX-TAMPERED", "MV-POLICY-VIOLATION"}.issubset(mv_rids), mv_rids
 assert by_id[10]["error"]["code"] == -32602
 assert by_id[11]["error"]["code"] == -32601
 assert by_id[12]["error"]["code"] == -32600
 assert sum(1 for m in msgs if m.get("id") is None and m.get("error", {}).get("code") == -32700) == 1
-print("MCP STDIO SUITE PASSED: 30/30 checks (streaming stdio, 14 tools, 13 models, 36 rules, attack-graph json+svg, graph-diff json+svg+navigator, diff-matrix 8-domain json+svg+sarif+junit+anti-forgery, matrix-diff trajectory+anti-forgery, junit, custody, navigator v4.5, tactics, errors -32600/-32601/-32602/-32700)")
+print("MCP STDIO SUITE PASSED: 32/32 checks (streaming stdio, 15 tools, 14 models, 36 rules, matrix-verify receipt+anti-forgery, ...)")
