@@ -338,7 +338,7 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
 
     // 1b. bloodray-taint/v1 (witness-carrying inter-procedural taint report)
     if schema == "bloodray-taint/v1" {
-        let pth = pick_nonempty(j_str(root, "path"), source_name.clone())
+        let pth = pick_nonempty(j_str(root, "path"), source_name)
         let ent = normalize_entity(pth)
         match j_opt(root, "findings") {
             .Some(fc) => {
