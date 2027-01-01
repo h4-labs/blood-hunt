@@ -46,7 +46,7 @@ const bundle = [
 ].join("\x1e");
 const repGlobal = JSON.parse(await runCall(new TextEncoder().encode(bundle), "json"));
 assert.equal(repGlobal.schema, "blood-hunt-report/v1");
-assert.equal(repGlobal.version, "1.3.0");
+assert.equal(repGlobal.version, "1.4.0");
 assert.equal(repGlobal.bundle_sha256.length, 64);
 assert.equal(repGlobal.evidence_digests.length, 3);
 assert.ok(repGlobal.correlations.some((c) => c.rule_id === "HUNT-CORR-001"));
@@ -73,5 +73,9 @@ const nav = JSON.parse(await runCall(new TextEncoder().encode(bundle), "navigato
 assert.equal(nav.versions.layer, "4.5");
 assert.equal(nav.domain, "enterprise-attack");
 assert.ok(nav.techniques.some((t) => t.techniqueID === "T1059.001"));
-console.log("PASS [6/6]: standalone HTML SVG dossier + custody manifest + ATT&CK Navigator v4.5 verified");
+const tac = JSON.parse(await runCall(new TextEncoder().encode(bundle), "tactics"));
+assert.equal(tac.schema, "blood-hunt-tactics/v1");
+assert.equal(tac.total_stages, 12);
+assert.ok(tac.tactic_span >= 3 && tac.entity_risks.length >= 1);
+console.log(`PASS [6/6]: HTML SVG dossier + custody + Navigator v4.5 + tactics (${tac.tactic_span}/12 stages, depth=${tac.progression_depth}) verified`);
 console.log("ALL WASM32 NODE RUNTIME TESTS PASSED");

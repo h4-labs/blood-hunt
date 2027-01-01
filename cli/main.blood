@@ -10,7 +10,7 @@ fn usage() needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("blood-hunt ${VERSION} - Zero-authority cross-tool DFIR/AppSec correlator (SARIF/JSON)")
     std.sys.Stdio.eprintln("")
     std.sys.Stdio.eprintln("Usage:")
-    std.sys.Stdio.eprintln("  blood-hunt correlate <FILE1> [FILE2 ...] [--scope global|entity] [--exclude-tool TOOL] [--exclude-rule RULE_ID] [--baseline PREV_JSON] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json|sarif|md|mermaid|csv|html|custody|navigator]")
+    std.sys.Stdio.eprintln("  blood-hunt correlate <FILE1> [FILE2 ...] [--scope global|entity] [--exclude-tool TOOL] [--exclude-rule RULE_ID] [--baseline PREV_JSON] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json|sarif|md|mermaid|csv|html|custody|navigator|tactics]")
     std.sys.Stdio.eprintln("  blood-hunt rules [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt tags [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt explain <RULE_ID>")
@@ -64,7 +64,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let m6 = check_navigator_score_bounds(false)
         let r7 = check_suppression_auditability(true)
         let m7 = check_suppression_auditability(false)
-        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated && !r4.violated && m4.violated && !r5.violated && m5.violated && !r6.violated && m6.violated && !r7.violated && m7.violated
+        let r8 = check_tactic_progression_monotonic(true)
+        let m8 = check_tactic_progression_monotonic(false)
+        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated && !r4.violated && m4.violated && !r5.violated && m5.violated && !r6.violated && m6.violated && !r7.violated && m7.violated && !r8.violated && m8.violated
         let _ = try { write_stdout_str("risk_score_bounds: ok=${!r1.violated} states=${r1.states_checked} mutant_caught=${m1.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("corr_dedup: ok=${!r2.violated} states=${r2.states_checked} mutant_caught=${m2.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("ingest_size_cap: ok=${!r3.violated} states=${r3.states_checked} mutant_caught=${m3.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
@@ -72,6 +74,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let _ = try { write_stdout_str("custody_order_invariance: ok=${!r5.violated} states=${r5.states_checked} mutant_caught=${m5.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("navigator_score_bounds: ok=${!r6.violated} states=${r6.states_checked} mutant_caught=${m6.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("suppression_auditability: ok=${!r7.violated} states=${r7.states_checked} mutant_caught=${m7.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        let _ = try { write_stdout_str("tactic_progression_monotonic: ok=${!r8.violated} states=${r8.states_checked} mutant_caught=${m8.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         return if ok { 0u8 } else { 1u8 }
     }
     if cmd == "rules" {

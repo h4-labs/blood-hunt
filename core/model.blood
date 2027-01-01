@@ -1,6 +1,6 @@
 // Pure data model for blood-hunt (deps: [], caps: []).
 
-pub const VERSION: str = "1.3.0"
+pub const VERSION: str = "1.4.0"
 pub const MAX_INGEST_BYTES: u64 = 16777216u64 // 16 MiB
 pub const MAX_FINDINGS: u64 = 8192u64
 pub const MAX_TIMELINE_EVENTS: u64 = 256u64
@@ -104,11 +104,36 @@ pub struct EvidenceDigest {
 }
 
 @derive(Eq, Show)
+pub struct TacticPhase {
+    pub stage_index: u8
+    pub tactic: str
+    pub label: str
+    pub hits: u64
+    pub max_severity: Severity
+    pub tools: Vec<str>
+    pub rule_ids: Vec<str>
+}
+
+@derive(Eq, Show)
+pub struct EntityRisk {
+    pub entity: str
+    pub score: u64
+    pub risk_grade: str
+    pub findings_count: u64
+    pub correlations_count: u64
+    pub stages_hit: u64
+    pub tools: Vec<str>
+    pub top_rules: Vec<str>
+}
+
+@derive(Eq, Show)
 pub struct HuntReport {
     pub scope: str
     pub risk_score: u64
     pub risk_grade: str
     pub total_findings: u64
+    pub tactic_span: u64
+    pub progression_depth: u64
     pub tools_seen: Vec<str>
     pub excluded_tools: Vec<str>
     pub excluded_rules: Vec<str>
@@ -116,6 +141,8 @@ pub struct HuntReport {
     pub baseline_suppressed: u64
     pub bundle_sha256: str
     pub evidence_digests: Vec<EvidenceDigest>
+    pub phases: Vec<TacticPhase>
+    pub entity_risks: Vec<EntityRisk>
     pub findings: Vec<HuntFinding>
     pub correlations: Vec<CorrelatedAlert>
     pub timeline: Vec<TimelineEvent>

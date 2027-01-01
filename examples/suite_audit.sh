@@ -21,11 +21,11 @@ fetch_tool() {
 }
 
 fetch_tool blood-sbom v1.3.1 blood-sbom
-fetch_tool bloodray   v7.8.0 bloodray
+fetch_tool bloodray   v7.9.0 bloodray
 fetch_tool blood-evtx v0.9.1 blood-evtx
 fetch_tool blood-pcap v0.9.1 blood-pcap
 fetch_tool blood-yara v0.8.0 blood-yara
-fetch_tool blood-hunt v1.3.0 blood-hunt
+fetch_tool blood-hunt v1.4.0 blood-hunt
 
 # Scan the real blood-hunt Linux ELF64 binary with blood-sbom, bloodray, and blood-yara
 "${BIN_DIR}/blood-sbom" scan "${BIN_DIR}/blood-hunt" --format sarif > "$OUT_DIR/reports/blood-hunt-sbom.sarif"
@@ -82,4 +82,5 @@ REPORTS=(
 "${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format mermaid > "$OUT_DIR/graph.mmd"
 "${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format html      > "$OUT_DIR/dossier.html"
 "${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format navigator > "$OUT_DIR/navigator.json"
+"${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format tactics   > "$OUT_DIR/tactics.json"
 cat "$OUT_DIR/summary.txt"

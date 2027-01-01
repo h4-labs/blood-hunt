@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:;">
-<title>blood-hunt v1.3.0 — Offline Zero-Authority Incident Studio</title>
+<title>blood-hunt v1.4.0 — Offline Zero-Authority Incident Studio</title>
 <style>
   :root { --bg:#0d1117; --panel:#161b22; --panel2:#1c2128; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --ok:#3fb950; --blue:#58a6ff; --red:#ff7b72; --amber:#f0883e; --yellow:#d29922; }
   * { box-sizing:border-box; }
@@ -52,7 +52,7 @@
 </head>
 <body>
 <header>
-  <div class="brand">blood-hunt <span class="badge accent">v1.3.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
+  <div class="brand">blood-hunt <span class="badge accent">v1.4.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
   <div><span class="badge">28 HUNT-CORR rules</span> <span class="badge">0 WASM imports</span> <span class="badge">caps: [] core</span> <span class="badge">SHA-256 custody</span></div>
 </header>
 <main>
@@ -70,6 +70,7 @@
     </select>
     <button class="btn hidden" id="dlHtmlBtn">Download Offline HTML Dossier</button>
     <button class="btn hidden" id="dlNavBtn">Download ATT&amp;CK Navigator Layer</button>
+    <button class="btn hidden" id="dlTacBtn">Download Tactics JSON</button>
   </div>
   <div class="kpis hidden" id="kpis"></div>
   <div class="custody-bar hidden" id="custodyBar"></div>
@@ -77,6 +78,7 @@
     <div class="tabs" id="viewTabs">
       <button class="tab active" data-tab="graph">Kill-Chain Graph</button>
       <button class="tab" data-tab="alerts">Correlated Alerts</button>
+      <button class="tab" data-tab="tactics">Tactics &amp; Blast Radius</button>
       <button class="tab" data-tab="swimlanes">Entity Swimlanes</button>
       <button class="tab" data-tab="custody">Chain of Custody</button>
       <button class="tab" data-tab="exports">Exports</button>
@@ -88,6 +90,10 @@
     <section id="tab-alerts" class="hidden">
       <div class="pills" id="tagPills"></div>
       <table><thead><tr><th>Sev</th><th>Conf</th><th>Rule</th><th>Title</th><th>Tools</th><th>Entities</th><th>Tags</th><th>Evidence</th></tr></thead><tbody id="corrBody"></tbody></table>
+    </section>
+    <section id="tab-tactics" class="hidden">
+      <div class="graph-wrap" id="tacticBox"></div>
+      <table><thead><tr><th>Entity</th><th>Score</th><th>Grade</th><th>Stages</th><th>Corrs</th><th>Findings</th><th>Tools</th><th>Top Rules</th></tr></thead><tbody id="entityRiskBody"></tbody></table>
     </section>
     <section id="tab-swimlanes" class="hidden">
       <div id="swimlaneBox"></div>
@@ -105,6 +111,7 @@
         <button class="btn" data-fmt="mermaid">Mermaid Kill-Chain</button>
         <button class="btn" data-fmt="sarif">SARIF 2.1.0</button>
         <button class="btn" data-fmt="navigator">ATT&amp;CK Navigator v4.5</button>
+        <button class="btn" data-fmt="tactics">Tactics &amp; Blast Radius JSON</button>
         <button class="btn" data-fmt="custody">Custody Manifest JSON</button>
         <button class="btn" data-fmt="md">Markdown Brief</button>
         <button class="btn" data-fmt="csv">CSV (CWE-1236 Safe)</button>
@@ -113,7 +120,7 @@
       <pre class="out" id="exportOut">Select an export format above.</pre>
     </section>
   </div>
-  <footer>blood-hunt v1.3.0 — Pure Blood <code>0.0.28</code> (<code>deps: []</code>, <code>caps: []</code> core; 0-import <code>wasm32</code>). Strict CSP, zero external requests.</footer>
+  <footer>blood-hunt v1.4.0 — Pure Blood <code>0.0.28</code> (<code>deps: []</code>, <code>caps: []</code> core; 0-import <code>wasm32</code>). Strict CSP, zero external requests.</footer>
 </main>
 <script>
 (() => {
@@ -217,8 +224,8 @@
 
   function render(rep) {
     lastRep = rep;
-    $("kpis").classList.remove("hidden"); $("results").classList.remove("hidden"); $("dlHtmlBtn").classList.remove("hidden"); $("dlNavBtn").classList.remove("hidden");
-    $("kpis").innerHTML = [["Scope", rep.scope], ["Risk Score", `${rep.risk_score}/100`], ["Grade", rep.risk_grade], ["Findings", rep.total_findings], ["Tools", (rep.tools||[]).length], ["Correlations", (rep.correlations||[]).length]]
+    $("kpis").classList.remove("hidden"); $("results").classList.remove("hidden"); $("dlHtmlBtn").classList.remove("hidden"); $("dlNavBtn").classList.remove("hidden"); $("dlTacBtn").classList.remove("hidden");
+    $("kpis").innerHTML = [["Scope", rep.scope], ["Risk Score", `${rep.risk_score}/100`], ["Grade", rep.risk_grade], ["Findings", rep.total_findings], ["Tools", (rep.tools||[]).length], ["Correlations", (rep.correlations||[]).length], ["Tactic Stages", `${rep.tactic_span||0}/12`]]
       .map(([l,v]) => `<div class="kpi"><div class="lbl">${esc(l)}</div><div class="val">${esc(v)}</div></div>`).join("");
     if (rep.bundle_sha256) {
       $("custodyBar").classList.remove("hidden");
@@ -227,6 +234,21 @@
       $("custodyBar").classList.add("hidden");
     }
     renderGraph(rep);
+    const phases = rep.kill_chain_phases || [];
+    const STAGES = [["IA","Initial Access"],["EX","Execution"],["PE","Persistence"],["PR","Priv Esc"],["DE","Defense Evasion"],["CA","Cred Access"],["DI","Discovery"],["LM","Lateral Mov"],["CO","Collection"],["C2","C2"],["EF","Exfiltration"],["IM","Impact"]];
+    const pMap = new Map(phases.map(p => [p.stage_index, p]));
+    const pSvg = [`<svg viewBox="0 0 960 118" width="100%">`, `<text x="16" y="20" fill="#8b949e" font-size="10">KILL-CHAIN PROGRESSION (${rep.tactic_span||0}/12 STAGES | DEPTH ${rep.progression_depth||0})</text>`];
+    STAGES.forEach(([sh, lbl], i) => {
+      const p = pMap.get(i), x = 14 + i * 78;
+      const fill = !p ? "#161b22" : p.max_severity==="critical"?"#490202":p.max_severity==="high"?"#4a2600":p.max_severity==="medium"?"#3b2f00":"#0c2d6b";
+      const stroke = !p ? "#30363d" : p.max_severity==="critical"?"#f85149":p.max_severity==="high"?"#f0883e":p.max_severity==="medium"?"#d29922":"#58a6ff";
+      pSvg.push(`<g><title>${esc(lbl)}: ${p?p.hits:0} hit(s)</title><rect x="${x}" y="32" width="72" height="62" rx="6" fill="${fill}" stroke="${stroke}" stroke-width="1.4"/><text x="${x+36}" y="53" fill="${stroke}" font-size="11" font-weight="700" text-anchor="middle">${sh}</text><text x="${x+36}" y="72" fill="${p?"#e6edf3":"#6e7681"}" font-size="14" font-weight="700" text-anchor="middle">${p?p.hits:0}</text><text x="${x+36}" y="87" fill="#8b949e" font-size="8" text-anchor="middle">${i+1}</text></g>`);
+      if (i < 11) pSvg.push(`<line x1="${x+72}" y1="63" x2="${x+78}" y2="63" stroke="#30363d" stroke-width="1.5"/>`);
+    });
+    pSvg.push(`</svg>`);
+    $("tacticBox").innerHTML = pSvg.join("");
+    const ers = rep.entity_risks || [];
+    $("entityRiskBody").innerHTML = ers.map(e => `<tr><td>${esc(e.entity)}</td><td><span class="sev ${esc(e.score>=80?"critical":e.score>=60?"high":e.score>=40?"medium":"low")}">${esc(e.score)}/100</span></td><td>${esc(e.risk_grade)}</td><td>${esc(e.stages_hit)}/12</td><td>${esc(e.correlations_count)}</td><td>${esc(e.findings_count)}</td><td>${esc((e.tools||[]).join(", "))}</td><td>${esc((e.top_rules||[]).join(", "))}</td></tr>`).join("") || `<tr><td colspan="8" style="color:var(--dim)">No entity risk data.</td></tr>`;
     const tags = [...new Set((rep.correlations||[]).flatMap(c => c.tags || []))].sort();
     activeTag = "";
     const draw = () => {
@@ -295,10 +317,19 @@
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   });
+  $("dlTacBtn").addEventListener("click", () => {
+    if (!lastBundle || !wasmModule) return;
+    const tac = callWasm(lastBundle, scopedFmt("tactics"));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([tac], { type: "application/json;charset=utf-8" }));
+    a.download = "blood-hunt-tactics.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
   $("viewTabs").addEventListener("click", ev => {
     const btn = ev.target.closest("button.tab"); if (!btn) return;
     $("viewTabs").querySelectorAll("button.tab").forEach(b => b.classList.toggle("active", b === btn));
-    ["graph","alerts","swimlanes","custody","exports"].forEach(t => $(`tab-${t}`).classList.toggle("hidden", t !== btn.dataset.tab));
+    ["graph","alerts","tactics","swimlanes","custody","exports"].forEach(t => $(`tab-${t}`).classList.toggle("hidden", t !== btn.dataset.tab));
   });
   $("scopeSel").addEventListener("change", rerun);
   document.querySelectorAll("button[data-fmt]").forEach(b => {

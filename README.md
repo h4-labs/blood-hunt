@@ -1,12 +1,12 @@
 # blood-hunt
 
-Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain correlation platform in pure **Blood `0.0.28`**. Unifies **SARIF 2.1.0**, **OCSF 1.3**, and native JSON reports from `blood-sbom`, `bloodray`, `blood-evtx`, `blood-pcap`, `blood-yara`, `bundletrace`, `agentir`, and `agenttap` into correlated kill-chain alerts, entity-scoped host isolation, chronologically sorted ISO-8601 timelines, deterministic risk scores (`0–100`, Grade `A–F`), SHA-256 chain-of-custody evidence manifests, MITRE ATT&CK Navigator v4.5 layers (`--format navigator`), auditable rule suppression (`--exclude-rule`), delta baseline gating (`--baseline`), standalone zero-script SVG HTML incident dossiers, Mermaid diagrams, CWE-1236 safe CSV, Markdown briefs, and SARIF 2.1.0.
+Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain correlation platform in pure **Blood `0.0.28`**. Unifies **SARIF 2.1.0**, **OCSF 1.3**, and native JSON reports from `blood-sbom`, `bloodray`, `blood-evtx`, `blood-pcap`, `blood-yara`, `bundletrace`, `agentir`, and `agenttap` into correlated kill-chain alerts, entity-scoped host isolation, chronologically sorted ISO-8601 timelines, deterministic risk scores (`0–100`, Grade `A–F`), SHA-256 chain-of-custody evidence manifests, MITRE ATT&CK kill-chain tactic progression & entity blast-radius ranking (`--format tactics`), MITRE ATT&CK Navigator v4.5 layers (`--format navigator`), auditable rule suppression (`--exclude-rule`), delta baseline gating (`--baseline`), standalone zero-script SVG HTML incident dossiers (with tactic heatmap & entity ranking), Mermaid diagrams, CWE-1236 safe CSV, Markdown briefs, and SARIF 2.1.0.
 
 - **Core isolation:** `core/` and `wasm/` declare `deps: []`, `caps: []`, `test_caps: []`.
 - **Minimal CLI & MCP authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]`. Zero `.Net`, zero `.Process`, zero `allow_ffi` (verified by `9/9` compile-time `service_wiring` leak controls).
 - **Zero-import WASM32 Incident Studio:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`0` host imports, strict CSP, zero external requests) — includes a **one-click 6-tool Demo Incident Case**, interactive clickable **SVG Kill-Chain Attack Graph** (`Tools -> Correlated Chains -> Entities`), **Entity Swimlane Timeline**, **Chain-of-Custody SHA-256 Manifest**, Global vs Entity-Scoped toggle, and direct offline **HTML Dossier** download.
-- **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v1.3.0` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier & ATT&CK Navigator v4.5 layer outputs, `--exclude-rule` / `--baseline` delta gating, and `--fail-on` CI gating.
-- **Verification (`v1.3.0`):** `blood check`, `blood lint` (`0/0/0`), `15/15` uncached tests, `--seeds 25` fuzzing, `9/9` compile-time capability leak controls, `7/7` formal state-machine models with mutant proofs, `15/15` stdio MCP `2026-07-28` checks (`9` tools), reproducible dual `wasm32-unknown-unknown` build, and `6/6` Node.js `wasm32` runtime tests.
+- **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v1.4.0` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier, ATT&CK Navigator v4.5 layer & tactics/blast-radius JSON outputs, `--exclude-rule` / `--baseline` delta gating, and `--fail-on` CI gating.
+- **Verification (`v1.4.0`):** `blood check`, `blood lint` (`0/0/0`), `16/16` uncached tests, `--seeds 25` fuzzing, `9/9` compile-time capability leak controls, `8/8` formal state-machine models with mutant proofs, `16/16` stdio MCP `2026-07-28` checks (`10` tools), reproducible dual `wasm32-unknown-unknown` build, and `6/6` Node.js `wasm32` runtime tests.
 
 > **Note:** Chain-of-custody SHA-256 digests use pre-alpha Blood `std.crypto.sha256` for provenance and change detection, not cryptographic compliance certification.
 
@@ -53,6 +53,7 @@ Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain co
 blood-hunt correlate sbom.sarif binary.json evtx.json pcap.json yara.json agent.json --scope entity --format html > dossier.html
 blood-hunt correlate evtx.json pcap.json yara.json --scope entity --format custody
 blood-hunt correlate evtx.json pcap.json yara.json --scope entity --format navigator > attack-layer.json
+blood-hunt correlate evtx.json pcap.json yara.json --scope entity --format tactics > tactics.json
 blood-hunt correlate sbom.sarif evtx.json yara.json --exclude-rule BYARA-052 --baseline prev.json --fail-on critical --format summary
 blood-hunt correlate evtx.json pcap.json --exclude-tool blood-pcap --fail-on critical --format summary
 blood-hunt correlate sbom.sarif evtx.json pcap.json yara.json --tag kill-chain --format mermaid
@@ -65,7 +66,7 @@ blood-hunt mcp
 ## GitHub Action
 
 ```yaml
-- uses: h4-labs/blood-hunt@v1.3.0
+- uses: h4-labs/blood-hunt@v1.4.0
   with:
     paths: "sbom.sarif evtx.json pcap.json yara.json"
     scope: entity
@@ -73,12 +74,13 @@ blood-hunt mcp
     output: blood-hunt.sarif
     html-dossier: incident-dossier.html
     navigator-layer: attack-layer.json
+    tactics-report: tactics.json
     fail-on: critical
 ```
 
-## Read-Only MCP Server (`2026-07-28`, 9 tools)
+## Read-Only MCP Server (`2026-07-28`, 10 tools)
 
-`hunt_correlate`, `hunt_ingest_summary`, `hunt_custody`, `hunt_navigator`, `hunt_rules`, `hunt_tags`, `hunt_explain_rule`, `hunt_verify_models`, `hunt_mermaid`.
+`hunt_correlate`, `hunt_ingest_summary`, `hunt_custody`, `hunt_navigator`, `hunt_tactics`, `hunt_rules`, `hunt_tags`, `hunt_explain_rule`, `hunt_verify_models`, `hunt_mermaid`.
 
 ## License
 

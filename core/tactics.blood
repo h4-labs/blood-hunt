@@ -1,0 +1,419 @@
+// Pure-Blood MITRE ATT&CK kill-chain tactic progression & entity blast-radius engine (deps: [], caps: []).
+
+pub const NUM_KILL_CHAIN_STAGES: u64 = 12u64
+
+pub fn tactic_slug(idx: u8) -> str {
+    match idx {
+        0u8 => "initial-access"
+        1u8 => "execution"
+        2u8 => "persistence"
+        3u8 => "privilege-escalation"
+        4u8 => "defense-evasion"
+        5u8 => "credential-access"
+        6u8 => "discovery"
+        7u8 => "lateral-movement"
+        8u8 => "collection"
+        9u8 => "command-and-control"
+        10u8 => "exfiltration"
+        _ => "impact"
+    }
+}
+
+pub fn tactic_label(idx: u8) -> str {
+    match idx {
+        0u8 => "Initial Access"
+        1u8 => "Execution"
+        2u8 => "Persistence"
+        3u8 => "Priv Esc"
+        4u8 => "Defense Evasion"
+        5u8 => "Cred Access"
+        6u8 => "Discovery"
+        7u8 => "Lateral Mov"
+        8u8 => "Collection"
+        9u8 => "C2"
+        10u8 => "Exfiltration"
+        _ => "Impact"
+    }
+}
+
+pub fn tactic_short(idx: u8) -> str {
+    match idx {
+        0u8 => "IA"
+        1u8 => "EX"
+        2u8 => "PE"
+        3u8 => "PR"
+        4u8 => "DE"
+        5u8 => "CA"
+        6u8 => "DI"
+        7u8 => "LM"
+        8u8 => "CO"
+        9u8 => "C2"
+        10u8 => "EF"
+        _ => "IM"
+    }
+}
+
+pub fn tactic_stage_index(raw: str) -> Option<u8> {
+    let low = std.text.ascii_lower_str(raw.trim().clone()).replace("_", "-")
+    let key = if low.starts_with("attack.") {
+        std.text.from_utf8_lossy(std.bytes.of_str(low)[7u64..low.len()])
+    } else {
+        low
+    }
+    match key {
+        "initial-access" => .Some(0u8)
+        "execution" => .Some(1u8)
+        "persistence" => .Some(2u8)
+        "privilege-escalation" => .Some(3u8)
+        "defense-evasion" => .Some(4u8)
+        "credential-access" => .Some(5u8)
+        "discovery" => .Some(6u8)
+        "lateral-movement" => .Some(7u8)
+        "collection" => .Some(8u8)
+        "command-and-control" => .Some(9u8)
+        "exfiltration" => .Some(10u8)
+        "impact" => .Some(11u8)
+        _ => .None
+    }
+}
+
+fn push_stage_unique(mut dst: Vec<u8>, s: u8) {
+    let seen = for x in dst { if x == s { break true } } else { false }
+    if !seen && s < 12u8 { dst.push(s) }
+}
+
+// Maps base ATT&CK Enterprise/ICS technique IDs (T####) to canonical kill-chain stage indices.
+pub fn technique_stage_indices(tid: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let up = std.text.ascii_upper_str(tid.trim().clone())
+    let base = if up.len() >= 5u64 {
+        std.text.from_utf8_lossy(std.bytes.of_str(up)[0u64..5u64])
+    } else {
+        return out
+    }
+    match base {
+        "T1190" => push_stage_unique(mut out, 0u8)
+        "T1059" => push_stage_unique(mut out, 1u8)
+        "T1610" => { push_stage_unique(mut out, 1u8); push_stage_unique(mut out, 4u8) }
+        "T1053" => { push_stage_unique(mut out, 1u8); push_stage_unique(mut out, 2u8); push_stage_unique(mut out, 3u8) }
+        "T1055" => { push_stage_unique(mut out, 3u8); push_stage_unique(mut out, 4u8) }
+        "T1014" => { push_stage_unique(mut out, 2u8); push_stage_unique(mut out, 4u8) }
+        "T1098" => { push_stage_unique(mut out, 2u8); push_stage_unique(mut out, 3u8) }
+        "T1543" => { push_stage_unique(mut out, 2u8); push_stage_unique(mut out, 3u8) }
+        "T1546" => { push_stage_unique(mut out, 2u8); push_stage_unique(mut out, 3u8) }
+        "T1547" => { push_stage_unique(mut out, 2u8); push_stage_unique(mut out, 3u8) }
+        "T1574" => { push_stage_unique(mut out, 2u8); push_stage_unique(mut out, 3u8); push_stage_unique(mut out, 4u8) }
+        "T1134" => { push_stage_unique(mut out, 3u8); push_stage_unique(mut out, 4u8) }
+        "T1027" => push_stage_unique(mut out, 4u8)
+        "T1070" => push_stage_unique(mut out, 4u8)
+        "T1497" => { push_stage_unique(mut out, 4u8); push_stage_unique(mut out, 6u8) }
+        "T1562" => push_stage_unique(mut out, 4u8)
+        "T1620" => push_stage_unique(mut out, 4u8)
+        "T1003" => push_stage_unique(mut out, 5u8)
+        "T1550" => { push_stage_unique(mut out, 4u8); push_stage_unique(mut out, 7u8) }
+        "T1552" => push_stage_unique(mut out, 5u8)
+        "T1555" => push_stage_unique(mut out, 5u8)
+        "T1558" => push_stage_unique(mut out, 5u8)
+        "T1046" => push_stage_unique(mut out, 6u8)
+        "T1557" => { push_stage_unique(mut out, 5u8); push_stage_unique(mut out, 8u8) }
+        "T1613" => push_stage_unique(mut out, 6u8)
+        "T1021" => push_stage_unique(mut out, 7u8)
+        "T1210" => push_stage_unique(mut out, 7u8)
+        "T1040" => { push_stage_unique(mut out, 5u8); push_stage_unique(mut out, 8u8) }
+        "T1071" => push_stage_unique(mut out, 9u8)
+        "T1090" => push_stage_unique(mut out, 9u8)
+        "T1048" => push_stage_unique(mut out, 10u8)
+        "T0855" => push_stage_unique(mut out, 11u8)
+        "T1486" => push_stage_unique(mut out, 11u8)
+        "T1490" => push_stage_unique(mut out, 11u8)
+        "T1498" => push_stage_unique(mut out, 11u8)
+        _ => {}
+    }
+    out
+}
+
+pub fn tags_to_stages(tags: [str]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for tg in tags {
+        match tactic_stage_index(tg) {
+            .Some(idx) => push_stage_unique(mut out, idx)
+            .None => {
+                match extract_attack_technique_id(tg) {
+                    .Some(tid) => {
+                        for idx in technique_stage_indices(tid) {
+                            push_stage_unique(mut out, idx)
+                        }
+                    }
+                    .None => {}
+                }
+            }
+        }
+    }
+    out
+}
+
+fn phase_record(stage: u8, sev: Severity, tool: str, rule_id: str, mut hits: Vec<u64>, mut max_sevs: Vec<u8>, mut tools_by_stage: Vec<Vec<str>>, mut rules_by_stage: Vec<Vec<str>>) {
+    let i = stage.to_u64()
+    if i >= NUM_KILL_CHAIN_STAGES { return }
+    hits[i] = hits[i] + 1u64
+    let rk = severity_rank(sev)
+    if rk > max_sevs[i] { max_sevs[i] = rk }
+    if tool.len() > 0u64 {
+        let ts = tools_by_stage[i].clone()
+        let seen_t = for x in ts { if x == tool { break true } } else { false }
+        if !seen_t && ts.len() < 16u64 { ts.push(tool.clone()); tools_by_stage[i] = ts }
+    }
+    if rule_id.len() > 0u64 {
+        let rs = rules_by_stage[i].clone()
+        let seen_r = for x in rs { if x == rule_id { break true } } else { false }
+        if !seen_r && rs.len() < 16u64 { rs.push(rule_id.clone()); rules_by_stage[i] = rs }
+    }
+}
+
+fn rank_to_severity(rk: u8) -> Severity {
+    match rk {
+        4u8 => .Critical
+        3u8 => .High
+        2u8 => .Medium
+        1u8 => .Low
+        _ => .Info
+    }
+}
+
+pub fn build_tactic_phases(findings: [HuntFinding], corrs: [CorrelatedAlert]) -> Vec<TacticPhase> {
+    let hits: Vec<u64> = []
+    let max_sevs: Vec<u8> = []
+    let tools_by_stage: Vec<Vec<str>> = []
+    let rules_by_stage: Vec<Vec<str>> = []
+    for _ in 0u64..NUM_KILL_CHAIN_STAGES {
+        hits.push(0u64)
+        max_sevs.push(0u8)
+        tools_by_stage.push([])
+        rules_by_stage.push([])
+    }
+    for f in findings {
+        for s in tags_to_stages(f.tags.view_of()) {
+            phase_record(s, f.severity, f.tool, f.rule_id, mut hits, mut max_sevs, mut tools_by_stage, mut rules_by_stage)
+        }
+    }
+    for c in corrs {
+        let stages = tags_to_stages(c.tags.view_of())
+        for s in stages {
+            if c.tools.len() > 0u64 {
+                for tn in c.tools {
+                    phase_record(s, c.severity, tn, c.rule_id, mut hits, mut max_sevs, mut tools_by_stage, mut rules_by_stage)
+                }
+            } else {
+                phase_record(s, c.severity, "blood-hunt", c.rule_id, mut hits, mut max_sevs, mut tools_by_stage, mut rules_by_stage)
+            }
+        }
+    }
+    let out: Vec<TacticPhase> = []
+    for i in 0u64..NUM_KILL_CHAIN_STAGES {
+        if hits[i] == 0u64 { continue }
+        let s = i.to_u8()
+        out.push(TacticPhase {
+            stage_index: s
+            tactic: tactic_slug(s)
+            label: tactic_label(s)
+            hits: hits[i]
+            max_severity: rank_to_severity(max_sevs[i])
+            tools: tools_by_stage[i].clone()
+            rule_ids: rules_by_stage[i].clone()
+        })
+    }
+    out
+}
+
+pub fn compute_progression_depth(phases: [TacticPhase]) -> u64 {
+    if phases.len() < 2u64 { return 0u64 }
+    let first = phases[0].stage_index.to_u64()
+    let last = phases[phases.len() - 1u64].stage_index.to_u64()
+    if last >= first { last - first } else { 0u64 }
+}
+
+fn entity_risk_after(a: EntityRisk, b: EntityRisk) -> bool {
+    if a.score != b.score { return a.score > b.score }
+    if a.correlations_count != b.correlations_count { return a.correlations_count > b.correlations_count }
+    if a.findings_count != b.findings_count { return a.findings_count > b.findings_count }
+    a.entity < b.entity
+}
+
+pub fn build_entity_risks(findings: [HuntFinding], corrs: [CorrelatedAlert]) -> Vec<EntityRisk> {
+    let order: Vec<str> = []
+    let pts_map: std.SecureMap<str, u64> = std.SecureMap.with_key(derive_sip_key("blood-hunt-er-pts"))
+    let fcnt_map: std.SecureMap<str, u64> = std.SecureMap.with_key(derive_sip_key("blood-hunt-er-f"))
+    let ccnt_map: std.SecureMap<str, u64> = std.SecureMap.with_key(derive_sip_key("blood-hunt-er-c"))
+    let tool_map: std.SecureMap<str, Vec<str>> = std.SecureMap.with_key(derive_sip_key("blood-hunt-er-t"))
+    let stage_map: std.SecureMap<str, Vec<u8>> = std.SecureMap.with_key(derive_sip_key("blood-hunt-er-s"))
+    let rule_map: std.SecureMap<str, Vec<str>> = std.SecureMap.with_key(derive_sip_key("blood-hunt-er-r"))
+
+    for f in findings {
+        let ek = if f.entity.len() > 0u64 { f.entity.clone() } else { "unknown" }
+        let prev_f_opt: Option<u64> = try { .Some(fcnt_map.get(ek.clone())?) } catch { std.NotFound { .. } => .None }
+        match prev_f_opt {
+            .Some(n) => { let _ = fcnt_map.insert(ek.clone(), n + 1u64) }
+            .None => {
+                order.push(ek.clone())
+                let _ = fcnt_map.insert(ek.clone(), 1u64)
+            }
+        }
+        let add_p: u64 = match f.severity { .Critical => 12u64, .High => 7u64, .Medium => 3u64, .Low => 1u64, .Info => 0u64 }
+        let cur_p = try { pts_map.get(ek.clone())? } catch { std.NotFound { .. } => 0u64 }
+        let _ = pts_map.insert(ek.clone(), cur_p + add_p)
+        let ts = try { tool_map.get(ek.clone())? } catch { std.NotFound { .. } => [] }
+        push_unique_str(mut ts, f.tool)
+        let _ = tool_map.insert(ek.clone(), ts)
+        let st = try { stage_map.get(ek.clone())? } catch { std.NotFound { .. } => [] }
+        for s in tags_to_stages(f.tags.view_of()) { push_stage_unique(mut st, s) }
+        let _ = stage_map.insert(ek.clone(), st)
+        if severity_rank(f.severity) >= 3u8 {
+            let rs = try { rule_map.get(ek.clone())? } catch { std.NotFound { .. } => [] }
+            if rs.len() < 8u64 { push_unique_str(mut rs, f.rule_id) }
+            let _ = rule_map.insert(ek, rs)
+        }
+    }
+
+    for c in corrs {
+        let add_c: u64 = match c.severity { .Critical => 18u64, .High => 12u64, .Medium => 6u64, _ => 2u64 }
+        let c_stages = tags_to_stages(c.tags.view_of())
+        for raw_e in c.entities {
+            let ek = if raw_e.len() > 0u64 { raw_e.clone() } else { "unknown" }
+            let prev_f_opt: Option<u64> = try { .Some(fcnt_map.get(ek.clone())?) } catch { std.NotFound { .. } => .None }
+            let prev_c_opt: Option<u64> = try { .Some(ccnt_map.get(ek.clone())?) } catch { std.NotFound { .. } => .None }
+            match prev_f_opt {
+                .None => {
+                    match prev_c_opt {
+                        .None => order.push(ek.clone())
+                        .Some(_) => {}
+                    }
+                }
+                .Some(_) => {}
+            }
+            let cur_c = match prev_c_opt { .Some(n) => n, .None => 0u64 }
+            let _ = ccnt_map.insert(ek.clone(), cur_c + 1u64)
+            let cur_p = try { pts_map.get(ek.clone())? } catch { std.NotFound { .. } => 0u64 }
+            let _ = pts_map.insert(ek.clone(), cur_p + add_c)
+            let st = try { stage_map.get(ek.clone())? } catch { std.NotFound { .. } => [] }
+            for s in c_stages { push_stage_unique(mut st, s) }
+            let _ = stage_map.insert(ek.clone(), st)
+            let rs = try { rule_map.get(ek.clone())? } catch { std.NotFound { .. } => [] }
+            if rs.len() < 8u64 { push_unique_str(mut rs, c.rule_id) }
+            let _ = rule_map.insert(ek, rs)
+        }
+    }
+
+    let out: Vec<EntityRisk> = []
+    for ek in order {
+        let raw_p = try { pts_map.get(ek.clone())? } catch { std.NotFound { .. } => 0u64 }
+        let sc = if raw_p > 100u64 { 100u64 } else { raw_p }
+        let fc = try { fcnt_map.get(ek.clone())? } catch { std.NotFound { .. } => 0u64 }
+        let cc = try { ccnt_map.get(ek.clone())? } catch { std.NotFound { .. } => 0u64 }
+        let ts = try { tool_map.get(ek.clone())? } catch { std.NotFound { .. } => [] }
+        let st = try { stage_map.get(ek.clone())? } catch { std.NotFound { .. } => [] }
+        let rs = try { rule_map.get(ek.clone())? } catch { std.NotFound { .. } => [] }
+        let item = EntityRisk {
+            entity: ek.clone()
+            score: sc
+            risk_grade: compute_grade(sc)
+            findings_count: fc
+            correlations_count: cc
+            stages_hit: st.len()
+            tools: ts
+            top_rules: rs
+        }
+        out.push(item)
+        let i = out.len() - 1u64
+        loop {
+            if i == 0u64 { break }
+            if entity_risk_after(out[i], out[i - 1u64]) {
+                let tmp = out[i - 1u64].clone()
+                out[i - 1u64] = out[i].clone()
+                out[i] = tmp
+                i -= 1u64
+                continue
+            }
+            break
+        }
+    }
+    out
+}
+
+pub fn recompute_report_analytics(mut r: HuntReport) {
+    let ps = build_tactic_phases(r.findings.view_of(), r.correlations.view_of())
+    r.tactic_span = ps.len()
+    r.progression_depth = compute_progression_depth(ps.view_of())
+    r.phases = ps
+    r.entity_risks = build_entity_risks(r.findings.view_of(), r.correlations.view_of())
+}
+
+pub fn emit_tactics_json(r: HuntReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("{\"schema\":\"blood-hunt-tactics/v1\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"scope\":")
+    push_json_str(mut out, r.scope)
+    out.push_str(",\"tactic_span\":${r.tactic_span},\"total_stages\":${NUM_KILL_CHAIN_STAGES},\"progression_depth\":${r.progression_depth},\"phases\":[")
+    for i in 0u64..r.phases.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let p = r.phases[i]
+        out.push_str("{\"stage_index\":${p.stage_index},\"tactic\":")
+        push_json_str(mut out, p.tactic)
+        out.push_str(",\"label\":")
+        push_json_str(mut out, p.label)
+        out.push_str(",\"hits\":${p.hits},\"max_severity\":")
+        push_json_str(mut out, severity_str(p.max_severity))
+        out.push_str(",\"tools\":[")
+        for ti in 0u64..p.tools.len() { if ti > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, p.tools[ti]) }
+        out.push_str("],\"rule_ids\":[")
+        for ri in 0u64..p.rule_ids.len() { if ri > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, p.rule_ids[ri]) }
+        out.push_str("]}")
+    }
+    out.push_str("],\"entity_risks\":[")
+    for i in 0u64..r.entity_risks.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let er = r.entity_risks[i]
+        out.push_str("{\"entity\":")
+        push_json_str(mut out, er.entity)
+        out.push_str(",\"score\":${er.score},\"risk_grade\":")
+        push_json_str(mut out, er.risk_grade)
+        out.push_str(",\"findings_count\":${er.findings_count},\"correlations_count\":${er.correlations_count},\"stages_hit\":${er.stages_hit},\"tools\":[")
+        for ti in 0u64..er.tools.len() { if ti > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, er.tools[ti]) }
+        out.push_str("],\"top_rules\":[")
+        for ri in 0u64..er.top_rules.len() { if ri > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, er.top_rules[ri]) }
+        out.push_str("]}")
+    }
+    out.push_str("]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_tactic_matrix_svg(mut out: std.bytes.Bytes, r: HuntReport) {
+    out.push_str("<svg viewBox=\"0 0 960 118\" width=\"100%\" role=\"img\" aria-label=\"MITRE ATT&amp;CK kill-chain tactic progression\" style=\"background:#0d1117;border:1px solid #30363d;border-radius:8px;margin:10px 0\">")
+    out.push_str("<text x=\"16\" y=\"20\" fill=\"#8b949e\" font-size=\"10\" font-family=\"monospace\">KILL-CHAIN PROGRESSION (${r.tactic_span}/12 STAGES | DEPTH ${r.progression_depth})</text>")
+    for i in 0u64..NUM_KILL_CHAIN_STAGES {
+        let s = i.to_u8()
+        let x = 14u64 + i * 78u64
+        let hit_hits: u64 = 0u64
+        let hit_rk: u8 = 0u8
+        let hit_found = for p in r.phases {
+            if p.stage_index == s {
+                hit_hits = p.hits
+                hit_rk = severity_rank(p.max_severity)
+                break true
+            }
+        } else { false }
+        let fill = if !hit_found { "#161b22" } else { match hit_rk { 4u8 => "#490202", 3u8 => "#4a2600", 2u8 => "#3b2f00", _ => "#0c2d6b" } }
+        let stroke = if !hit_found { "#30363d" } else { match hit_rk { 4u8 => "#f85149", 3u8 => "#f0883e", 2u8 => "#d29922", _ => "#58a6ff" } }
+        let txt_col = if hit_found { "#e6edf3" } else { "#6e7681" }
+        let lbl = html_escape(tactic_label(s))
+        out.push_str("<g><title>${lbl}: ${hit_hits} hit(s)</title>")
+        out.push_str("<rect x=\"${x}\" y=\"32\" width=\"72\" height=\"62\" rx=\"6\" fill=\"${fill}\" stroke=\"${stroke}\" stroke-width=\"1.4\"/>")
+        out.push_str("<text x=\"${x + 36u64}\" y=\"53\" fill=\"${stroke}\" font-size=\"11\" font-weight=\"700\" text-anchor=\"middle\" font-family=\"monospace\">${tactic_short(s)}</text>")
+        out.push_str("<text x=\"${x + 36u64}\" y=\"72\" fill=\"${txt_col}\" font-size=\"14\" font-weight=\"700\" text-anchor=\"middle\" font-family=\"monospace\">${hit_hits}</text>")
+        out.push_str("<text x=\"${x + 36u64}\" y=\"87\" fill=\"#8b949e\" font-size=\"8\" text-anchor=\"middle\" font-family=\"monospace\">${i + 1u64}</text></g>")
+        if i + 1u64 < NUM_KILL_CHAIN_STAGES {
+            out.push_str("<line x1=\"${x + 72u64}\" y1=\"63\" x2=\"${x + 78u64}\" y2=\"63\" stroke=\"#30363d\" stroke-width=\"1.5\"/>")
+        }
+    }
+    out.push_str("</svg>")
+}
