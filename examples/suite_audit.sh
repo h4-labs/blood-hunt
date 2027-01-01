@@ -60,8 +60,8 @@ else
   echo "suite_audit: bundletrace prebuilt Linux binary requires x86_64" >&2
   exit 1
 fi
-fetch_go_tool agentir  v0.15.1 agentir
-fetch_go_tool agenttap v0.18.0 agenttap
+fetch_go_tool agentir  v0.16.0 agentir
+fetch_go_tool agenttap v0.19.0 agenttap
 
 # Scan the real blood-hunt Linux ELF64 binary with blood-sbom, bloodray, and blood-yara
 "${BIN_DIR}/blood-sbom" scan "${BIN_DIR}/blood-hunt" --format sarif > "$OUT_DIR/reports/blood-hunt-sbom.sarif"
@@ -414,6 +414,8 @@ intoto_specs = [
     ("bloodray-taint-diff", [str(bin_dir / "bloodray"), "taint-diff", str(bin_dir / "blood-yara"), str(bin_dir / "blood-hunt"), "--count", "3", "--format", "intoto"], "/taint-diff/v1"),
     ("bundletrace-scan", [str(bin_dir / "bundletrace"), "scan", str(d / "fixtures" / "bt-a"), "--format", "intoto"], "/scan/v1"),
     ("bundletrace-diff", [str(bin_dir / "bundletrace"), "diff", str(d / "fixtures" / "bt-a"), str(d / "fixtures" / "bt-b"), "--format", "intoto"], "/diff/v1"),
+    ("agentir-diff", [str(bin_dir / "agentir"), "diff", str(d / "reports" / "agentir-case.json"), str(d / "reports" / "agentir-case.json"), "--format", "intoto"], "/agentir/predicates/diff/v1"),
+    ("agenttap-diff", [str(bin_dir / "agenttap"), "diff", str(d / "reports" / "agenttap-a.json"), str(d / "reports" / "agenttap-b.json"), "--format", "intoto"], "/agenttap/predicates/diff/v1"),
 ]
 for label, cmd, pred_suffix in intoto_specs:
     p = subprocess.run(cmd, capture_output=True, text=True, check=True)
@@ -425,5 +427,5 @@ for label, cmd, pred_suffix in intoto_specs:
     for s in subs:
         h = s.get("digest", {}).get("sha256", "")
         assert re.fullmatch(r"[0-9a-f]{64}", h), f"{label}: bad sha256 {h}"
-print(f"suite_audit: verified {len(intoto_specs)}/12 cross-suite in-toto Statement v1 attestations (strict 64-hex subjects)")
+print(f"suite_audit: verified {len(intoto_specs)}/14 cross-suite in-toto Statement v1 attestations (strict 64-hex subjects)")
 PYEOF
