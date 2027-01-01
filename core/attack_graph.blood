@@ -1,0 +1,741 @@
+// Pure-Blood directed multi-entity Attack Graph, iterative BFS shortest kill-chain path,
+// iterative Tarjan articulation-point choke-point solver, & zero-script inline SVG renderer (deps: [], caps: []).
+
+pub const MAX_AG_NODES: u64 = 128u64
+pub const MAX_AG_EDGES: u64 = 512u64
+pub const MAX_AG_ENTITY_NODES: u64 = 32u64
+pub const MAX_AG_RULE_NODES: u64 = 32u64
+
+@derive(Eq, Show)
+pub struct AttackNode {
+    pub id: u64
+    pub key: str
+    pub label: str
+    pub kind: str       // "tool" | "entity" | "rule" | "stage"
+    pub tier: u8        // 0=tool, 1=entity, 2=rule, 3=stage
+    pub stage_idx: i64  // 0..11 for stage nodes, -1 otherwise
+    pub severity: Severity
+    pub weight: u64
+}
+
+@derive(Eq, Show)
+pub struct AttackEdge {
+    pub src: u64
+    pub dst: u64
+    pub kind: str       // "observes" | "triggers" | "corroborates" | "advances"
+    pub weight: u64
+}
+
+@derive(Eq, Show)
+pub struct ChokePoint {
+    pub node_id: u64
+    pub key: str
+    pub label: str
+    pub kind: str
+    pub degree: u64
+    pub components_after_removal: u64
+    pub isolated_nodes: u64
+    pub blast_reduction_pct: u64
+}
+
+@derive(Eq, Show)
+pub struct AttackGraph {
+    pub nodes: Vec<AttackNode>
+    pub edges: Vec<AttackEdge>
+    pub base_components: u64
+    pub shortest_path: Vec<u64>
+    pub shortest_path_edges: Vec<u64>
+    pub shortest_path_labels: Vec<str>
+    pub shortest_path_target_stage: str
+    pub choke_points: Vec<ChokePoint>
+    pub truncated: bool
+}
+
+fn ag_add_node(
+    mut nodes: Vec<AttackNode>,
+    mut id_map: std.SecureMap<str, u64>,
+    key: str,
+    label: str,
+    kind: str,
+    tier: u8,
+    stage_idx: i64,
+    severity: Severity,
+    weight: u64
+) -> Option<u64> {
+    let existing: Option<u64> = try { .Some(id_map.get(key.clone())?) } catch { std.NotFound { .. } => .None }
+    match existing {
+        .Some(id) => return .Some(id)
+        .None => {}
+    }
+    if nodes.len() >= MAX_AG_NODES { return .None }
+    let id = nodes.len()
+    nodes.push(AttackNode {
+        id: id
+        key: key.clone()
+        label: label.clone()
+        kind: kind.clone()
+        tier: tier
+        stage_idx: stage_idx
+        severity: severity
+        weight: weight
+    })
+    let _ = id_map.insert(key.clone(), id)
+    .Some(id)
+}
+
+fn ag_add_edge(
+    mut edges: Vec<AttackEdge>,
+    mut seen_edges: std.SecureMap<str, bool>,
+    src: u64,
+    dst: u64,
+    kind: str,
+    weight: u64
+) {
+    if src == dst || edges.len() >= MAX_AG_EDGES { return }
+    let ek = "${src}->${dst}:${kind}"
+    let has = try { seen_edges.get(ek.clone())? } catch { std.NotFound { .. } => false }
+    if has { return }
+    let _ = seen_edges.insert(ek, true)
+    edges.push(AttackEdge { src: src, dst: dst, kind: kind.clone(), weight: weight })
+}
+
+fn push_unique_u64(mut xs: Vec<u64>, v: u64) {
+    let seen = for x in xs { if x == v { break true } } else { false }
+    if !seen { xs.push(v) }
+}
+
+pub fn build_undirected_adj(n: u64, edges: [AttackEdge]) -> Vec<Vec<u64>> {
+    let adj: Vec<Vec<u64>> = []
+    for _ in 0u64..n { adj.push([]) }
+    for e in edges {
+        if e.src >= n || e.dst >= n || e.src == e.dst { continue }
+        let a = adj[e.src].clone()
+        push_unique_u64(mut a, e.dst)
+        adj[e.src] = a
+        let b = adj[e.dst].clone()
+        push_unique_u64(mut b, e.src)
+        adj[e.dst] = b
+    }
+    adj
+}
+
+fn build_directed_adj(n: u64, edges: [AttackEdge]) -> Vec<Vec<u64>> {
+    let adj: Vec<Vec<u64>> = []
+    for _ in 0u64..n { adj.push([]) }
+    for e in edges {
+        if e.src >= n || e.dst >= n || e.src == e.dst { continue }
+        let a = adj[e.src].clone()
+        push_unique_u64(mut a, e.dst)
+        adj[e.src] = a
+    }
+    adj
+}
+
+// Counts connected components and largest component size in undirected adjacency while skipping skip_id (-1 = none).
+pub fn count_components_skipping(n: u64, adj: [Vec<u64>], skip_id: i64) -> (u64, u64) {
+    let vis: Vec<bool> = []
+    for _ in 0u64..n { vis.push(false) }
+    if skip_id >= 0i64 && skip_id.to_u64() < n {
+        vis[skip_id.to_u64()] = true
+    }
+    let comps: u64 = 0u64
+    let max_sz: u64 = 0u64
+    for start in 0u64..n {
+        if vis[start] { continue }
+        comps += 1u64
+        let q: Vec<u64> = [start]
+        let head: u64 = 0u64
+        vis[start] = true
+        let sz: u64 = 0u64
+        while (head < q.len()) {
+            let u = q[head]
+            head += 1u64
+            sz += 1u64
+            for v in adj[u] {
+                if !vis[v] {
+                    vis[v] = true
+                    q.push(v)
+                }
+            }
+        }
+        if sz > max_sz { max_sz = sz }
+    }
+    (comps, max_sz)
+}
+
+// Pure iterative Tarjan articulation-point solver (zero recursion, safe for arbitrary topologies).
+pub fn find_articulation_points_raw(n: u64, adj: [Vec<u64>]) -> Vec<bool> {
+    let is_ap: Vec<bool> = []
+    let disc: Vec<i64> = []
+    let low: Vec<i64> = []
+    let parent: Vec<i64> = []
+    for _ in 0u64..n {
+        is_ap.push(false)
+        disc.push(-1i64)
+        low.push(-1i64)
+        parent.push(-1i64)
+    }
+    let timer: i64 = 0i64
+    for root in 0u64..n {
+        if disc[root] >= 0i64 { continue }
+        disc[root] = timer
+        low[root] = timer
+        timer += 1i64
+        let root_children: u64 = 0u64
+        let stack_u: Vec<u64> = [root]
+        let stack_ei: Vec<u64> = [0u64]
+        while (stack_u.len() > 0u64) {
+            let top = stack_u.len() - 1u64
+            let u = stack_u[top]
+            let ei = stack_ei[top]
+            if ei < adj[u].len() {
+                stack_ei[top] = ei + 1u64
+                let v = adj[u][ei]
+                if disc[v] < 0i64 {
+                    parent[v] = u.to_i64()
+                    if u == root { root_children += 1u64 }
+                    disc[v] = timer
+                    low[v] = timer
+                    timer += 1i64
+                    stack_u.push(v)
+                    stack_ei.push(0u64)
+                } else if v.to_i64() != parent[u] {
+                    if disc[v] < low[u] { low[u] = disc[v] }
+                }
+            } else {
+                let _ = try { stack_u.pop()? } catch { std.NotFound { .. } => 0u64 }
+                let _ = try { stack_ei.pop()? } catch { std.NotFound { .. } => 0u64 }
+                let p = parent[u]
+                if p >= 0i64 {
+                    let pu = p.to_u64()
+                    if low[u] < low[pu] { low[pu] = low[u] }
+                    if pu != root && low[u] >= disc[pu] {
+                        is_ap[pu] = true
+                    }
+                }
+            }
+        }
+        if root_children >= 2u64 {
+            is_ap[root] = true
+        }
+    }
+    is_ap
+}
+
+// Computes (orig_comp_size, max_subcomp_after_removing_v, local_subcomps) strictly inside v's connected component.
+fn component_cut_impact(n: u64, adj: [Vec<u64>], v: u64) -> (u64, u64, u64) {
+    let vis: Vec<bool> = []
+    for _ in 0u64..n { vis.push(false) }
+    vis[v] = true
+    let total_neighbors_nodes: u64 = 0u64
+    let max_sub: u64 = 0u64
+    let sub_comps: u64 = 0u64
+    for nb in adj[v] {
+        if vis[nb] { continue }
+        sub_comps += 1u64
+        let q: Vec<u64> = [nb]
+        let head: u64 = 0u64
+        vis[nb] = true
+        let sz: u64 = 0u64
+        while (head < q.len()) {
+            let u = q[head]
+            head += 1u64
+            sz += 1u64
+            for w in adj[u] {
+                if !vis[w] {
+                    vis[w] = true
+                    q.push(w)
+                }
+            }
+        }
+        total_neighbors_nodes += sz
+        if sz > max_sub { max_sub = sz }
+    }
+    (total_neighbors_nodes + 1u64, max_sub, sub_comps)
+}
+
+fn choke_after(a: ChokePoint, b: ChokePoint) -> bool {
+    if a.components_after_removal != b.components_after_removal {
+        return a.components_after_removal > b.components_after_removal
+    }
+    if a.blast_reduction_pct != b.blast_reduction_pct {
+        return a.blast_reduction_pct > b.blast_reduction_pct
+    }
+    if a.degree != b.degree {
+        return a.degree > b.degree
+    }
+    a.key < b.key
+}
+
+fn compute_shortest_kill_chain(nodes: [AttackNode], edges: [AttackEdge]) -> (Vec<u64>, Vec<u64>, str) {
+    let n = nodes.len()
+    if n == 0u64 || edges.len() == 0u64 { return ([], [], "") }
+    let dadj = build_directed_adj(n, edges)
+    let sources: Vec<u64> = []
+    for nd in nodes {
+        if nd.kind == "tool" { sources.push(nd.id) }
+    }
+    if sources.len() == 0u64 {
+        for nd in nodes {
+            if nd.kind == "entity" { sources.push(nd.id) }
+        }
+    }
+    if sources.len() == 0u64 { return ([], [], "") }
+
+    // Iterative multi-source BFS from tools (earliest tier) tracking shortest distance and parent.
+    let dist: Vec<i64> = []
+    let prev: Vec<i64> = []
+    for _ in 0u64..n {
+        dist.push(-1i64)
+        prev.push(-1i64)
+    }
+    let q: Vec<u64> = []
+    for s in sources {
+        dist[s] = 0i64
+        q.push(s)
+    }
+    let head: u64 = 0u64
+    while (head < q.len()) {
+        let u = q[head]
+        head += 1u64
+        let nd_dist = dist[u] + 1i64
+        for v in dadj[u] {
+            if dist[v] < 0i64 {
+                dist[v] = nd_dist
+                prev[v] = u.to_i64()
+                q.push(v)
+            }
+        }
+    }
+
+    // Prefer reachable high-impact ATT&CK stage (stage_idx >= 5), then any reachable stage, then rule.
+    let best: i64 = -1i64
+    let best_tier_pri: u8 = 0u8
+    let best_stage: i64 = -1i64
+    let best_dist: i64 = 999999i64
+    let best_weight: u64 = 0u64
+    for nd in nodes {
+        if dist[nd.id] <= 0i64 { continue }
+        let pri: u8 = if nd.kind == "stage" && nd.stage_idx >= 5i64 { 3u8 }
+            else if nd.kind == "stage" { 2u8 }
+            else if nd.kind == "rule" { 1u8 }
+            else { 0u8 }
+        if pri == 0u8 { continue }
+        let take = if pri > best_tier_pri { true }
+            else if pri == best_tier_pri && dist[nd.id] < best_dist { true }
+            else if pri == best_tier_pri && dist[nd.id] == best_dist && nd.stage_idx > best_stage { true }
+            else if pri == best_tier_pri && dist[nd.id] == best_dist && nd.stage_idx == best_stage && nd.weight > best_weight { true }
+            else { false }
+        if take {
+            best = nd.id.to_i64()
+            best_tier_pri = pri
+            best_stage = nd.stage_idx
+            best_dist = dist[nd.id]
+            best_weight = nd.weight
+        }
+    }
+    if best < 0i64 { return ([], [], "") }
+
+    let rev_path: Vec<u64> = []
+    let cur = best
+    let guard: u64 = 0u64
+    while (cur >= 0i64 && guard < n) {
+        let cu = cur.to_u64()
+        rev_path.push(cu)
+        cur = prev[cu]
+        guard += 1u64
+    }
+    let path: Vec<u64> = []
+    let ri = rev_path.len()
+    while (ri > 0u64) {
+        ri -= 1u64
+        path.push(rev_path[ri])
+    }
+    let p_edges: Vec<u64> = []
+    if path.len() >= 2u64 {
+        for pi in 0u64..(path.len() - 1u64) {
+            let u = path[pi]
+            let v = path[pi + 1u64]
+            for ei in 0u64..edges.len() {
+                if edges[ei].src == u && edges[ei].dst == v {
+                    p_edges.push(ei)
+                    break
+                }
+            }
+        }
+    }
+    let tgt_lbl = if nodes[best.to_u64()].kind == "stage" { nodes[best.to_u64()].label.clone() } else { "" }
+    (path, p_edges, tgt_lbl)
+}
+
+pub fn build_attack_graph(r: HuntReport) -> AttackGraph {
+    let nodes: Vec<AttackNode> = []
+    let edges: Vec<AttackEdge> = []
+    let id_map: std.SecureMap<str, u64> = std.SecureMap.with_key(derive_sip_key("blood-hunt-ag-nodes"))
+    let seen_edges: std.SecureMap<str, bool> = std.SecureMap.with_key(derive_sip_key("blood-hunt-ag-edges"))
+    let truncated = false
+
+    for t in r.tools_seen {
+        if ag_add_node(mut nodes, mut id_map, "tool:$t", t, "tool", 0u8, -1i64, .Info, 10u64).is_none() {
+            truncated = true
+        }
+    }
+
+    let ent_added: u64 = 0u64
+    for er in r.entity_risks {
+        if ent_added >= MAX_AG_ENTITY_NODES { truncated = true; break }
+        let esev: Severity = if er.score >= 80u64 { .Critical } else if er.score >= 60u64 { .High } else if er.score >= 40u64 { .Medium } else { .Low }
+        if ag_add_node(mut nodes, mut id_map, "entity:${er.entity}", er.entity, "entity", 1u8, -1i64, esev, er.score).is_some() {
+            ent_added += 1u64
+        } else {
+            truncated = true
+        }
+    }
+    for c in r.correlations {
+        for e in c.entities {
+            if ent_added >= MAX_AG_ENTITY_NODES { truncated = true; break }
+            let ek = if e.len() > 0u64 { e.clone() } else { "unknown" }
+            let had: Option<u64> = try { .Some(id_map.get("entity:$ek")?) } catch { std.NotFound { .. } => .None }
+            match had {
+                .Some(_) => {}
+                .None => {
+                    if ag_add_node(mut nodes, mut id_map, "entity:$ek", ek, "entity", 1u8, -1i64, c.severity, 30u64).is_some() {
+                        ent_added += 1u64
+                    } else {
+                        truncated = true
+                    }
+                }
+            }
+        }
+    }
+
+    let rule_added: u64 = 0u64
+    for c in r.correlations {
+        if rule_added >= MAX_AG_RULE_NODES { truncated = true; break }
+        let rw = match c.severity { .Critical => 95u64, .High => 75u64, .Medium => 50u64, .Low => 25u64, .Info => 10u64 }
+        if ag_add_node(mut nodes, mut id_map, "rule:${c.rule_id}", c.rule_id, "rule", 2u8, -1i64, c.severity, rw).is_some() {
+            rule_added += 1u64
+        } else {
+            truncated = true
+        }
+    }
+
+    for p in r.phases {
+        let pw = p.stage_index.to_u64() * 8u64 + p.hits
+        if ag_add_node(mut nodes, mut id_map, "stage:${p.tactic}", p.label, "stage", 3u8, p.stage_index.to_i64(), p.max_severity, pw).is_none() {
+            truncated = true
+        }
+    }
+
+    // Tool -> Entity edges from findings (keeps entity as genuine topological cut-vertex).
+    for f in r.findings {
+        let ek = if f.entity.len() > 0u64 { f.entity.clone() } else { "unknown" }
+        let tid_opt: Option<u64> = try { .Some(id_map.get("tool:${f.tool}")?) } catch { std.NotFound { .. } => .None }
+        let eid_opt: Option<u64> = try { .Some(id_map.get("entity:$ek")?) } catch { std.NotFound { .. } => .None }
+        match (tid_opt, eid_opt) {
+            (.Some(tid), .Some(eid)) => {
+                let w = match f.severity { .Critical => 4u64, .High => 3u64, .Medium => 2u64, _ => 1u64 }
+                ag_add_edge(mut edges, mut seen_edges, tid, eid, "observes", w)
+            }
+            _ => {}
+        }
+    }
+
+    // Entity -> Rule (or Tool -> Rule only if unattributed) and Rule -> Stage edges.
+    for c in r.correlations {
+        let rid_opt: Option<u64> = try { .Some(id_map.get("rule:${c.rule_id}")?) } catch { std.NotFound { .. } => .None }
+        let rid = match rid_opt { .Some(x) => x, .None => continue }
+        let cw = match c.severity { .Critical => 4u64, .High => 3u64, .Medium => 2u64, _ => 1u64 }
+        let linked_ent = false
+        for e in c.entities {
+            let ek = if e.len() > 0u64 { e.clone() } else { "unknown" }
+            let eid_opt: Option<u64> = try { .Some(id_map.get("entity:$ek")?) } catch { std.NotFound { .. } => .None }
+            match eid_opt {
+                .Some(eid) => {
+                    ag_add_edge(mut edges, mut seen_edges, eid, rid, "triggers", cw)
+                    linked_ent = true
+                }
+                .None => {}
+            }
+        }
+        if !linked_ent {
+            for t in c.tools {
+                let tid_opt: Option<u64> = try { .Some(id_map.get("tool:$t")?) } catch { std.NotFound { .. } => .None }
+                match tid_opt {
+                    .Some(tid) => ag_add_edge(mut edges, mut seen_edges, tid, rid, "corroborates", cw)
+                    .None => {}
+                }
+            }
+        }
+        let stgs = tags_to_stages(c.tags.view_of())
+        for s in stgs {
+            let slug = tactic_slug(s)
+            let sid_opt: Option<u64> = try { .Some(id_map.get("stage:$slug")?) } catch { std.NotFound { .. } => .None }
+            match sid_opt {
+                .Some(sid) => ag_add_edge(mut edges, mut seen_edges, rid, sid, "advances", cw)
+                .None => {}
+            }
+        }
+    }
+
+    let n = nodes.len()
+    let uadj = build_undirected_adj(n, edges.view_of())
+    let base_res = count_components_skipping(n, uadj.view_of(), -1i64)
+    let base_comps = base_res.0
+    let ap_flags = find_articulation_points_raw(n, uadj.view_of())
+
+    let chokes: Vec<ChokePoint> = []
+    for i in 0u64..n {
+        if !ap_flags[i] { continue }
+        let imp = component_cut_impact(n, uadj.view_of(), i)
+        let orig_c_sz = imp.0
+        let max_sub = imp.1
+        let sub_comps = imp.2
+        let comps_after = if base_comps > 0u64 { base_comps - 1u64 + sub_comps } else { sub_comps }
+        let surv = if orig_c_sz > 0u64 { orig_c_sz - 1u64 } else { 0u64 }
+        let isolated = if surv > max_sub { surv - max_sub } else { 0u64 }
+        let pct = if orig_c_sz > 1u64 && orig_c_sz > max_sub {
+            ((orig_c_sz - max_sub) * 100u64) / orig_c_sz
+        } else { 0u64 }
+        let cp = ChokePoint {
+            node_id: i
+            key: nodes[i].key.clone()
+            label: nodes[i].label.clone()
+            kind: nodes[i].kind.clone()
+            degree: uadj[i].len()
+            components_after_removal: comps_after
+            isolated_nodes: isolated
+            blast_reduction_pct: pct
+        }
+        chokes.push(cp)
+        let k = chokes.len() - 1u64
+        loop {
+            if k == 0u64 { break }
+            if choke_after(chokes[k], chokes[k - 1u64]) {
+                let tmp = chokes[k - 1u64].clone()
+                chokes[k - 1u64] = chokes[k].clone()
+                chokes[k] = tmp
+                k -= 1u64
+                continue
+            }
+            break
+        }
+    }
+
+    let sp = compute_shortest_kill_chain(nodes.view_of(), edges.view_of())
+    let sp_labels: Vec<str> = []
+    for nid in sp.0 {
+        sp_labels.push(nodes[nid].label.clone())
+    }
+
+    AttackGraph {
+        nodes: nodes
+        edges: edges
+        base_components: base_comps
+        shortest_path: sp.0
+        shortest_path_edges: sp.1
+        shortest_path_labels: sp_labels
+        shortest_path_target_stage: sp.2
+        choke_points: chokes
+        truncated: truncated
+    }
+}
+
+pub fn emit_attack_graph_json(r: HuntReport) -> str {
+    let ag = build_attack_graph(r)
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("{\"schema\":\"blood-hunt-attack-graph/v1\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"scope\":")
+    push_json_str(mut out, r.scope)
+    out.push_str(",\"node_count\":${ag.nodes.len()},\"edge_count\":${ag.edges.len()},\"base_components\":${ag.base_components},\"truncated\":${ag.truncated}")
+    out.push_str(",\"shortest_kill_chain\":{\"hops\":${if ag.shortest_path.len() > 0u64 { ag.shortest_path.len() - 1u64 } else { 0u64 }},\"target_stage\":")
+    push_json_str(mut out, ag.shortest_path_target_stage)
+    out.push_str(",\"node_ids\":[")
+    for i in 0u64..ag.shortest_path.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        out.push_str("${ag.shortest_path[i]}")
+    }
+    out.push_str("],\"labels\":[")
+    for i in 0u64..ag.shortest_path_labels.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        push_json_str(mut out, ag.shortest_path_labels[i])
+    }
+    out.push_str("]},\"choke_points\":[")
+    for i in 0u64..ag.choke_points.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let cp = ag.choke_points[i]
+        out.push_str("{\"node_id\":${cp.node_id},\"key\":")
+        push_json_str(mut out, cp.key)
+        out.push_str(",\"label\":")
+        push_json_str(mut out, cp.label)
+        out.push_str(",\"kind\":")
+        push_json_str(mut out, cp.kind)
+        out.push_str(",\"degree\":${cp.degree},\"components_after_removal\":${cp.components_after_removal},\"isolated_nodes\":${cp.isolated_nodes},\"blast_reduction_pct\":${cp.blast_reduction_pct}}")
+    }
+    out.push_str("],\"nodes\":[")
+    for i in 0u64..ag.nodes.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let nd = ag.nodes[i]
+        out.push_str("{\"id\":${nd.id},\"key\":")
+        push_json_str(mut out, nd.key)
+        out.push_str(",\"label\":")
+        push_json_str(mut out, nd.label)
+        out.push_str(",\"kind\":")
+        push_json_str(mut out, nd.kind)
+        out.push_str(",\"tier\":${nd.tier},\"stage_idx\":${nd.stage_idx},\"severity\":")
+        push_json_str(mut out, severity_str(nd.severity))
+        out.push_str(",\"weight\":${nd.weight}}")
+    }
+    out.push_str("],\"edges\":[")
+    for i in 0u64..ag.edges.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let e = ag.edges[i]
+        out.push_str("{\"src\":${e.src},\"dst\":${e.dst},\"kind\":")
+        push_json_str(mut out, e.kind)
+        out.push_str(",\"weight\":${e.weight}}")
+    }
+    out.push_str("]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn contains_u64(xs: [u64], v: u64) -> bool {
+    for x in xs { if x == v { break true } } else { false }
+}
+
+fn find_choke(chokes: [ChokePoint], node_id: u64) -> Option<ChokePoint> {
+    for cp in chokes {
+        if cp.node_id == node_id { return .Some(cp.clone()) }
+    }
+    .None
+}
+
+fn ag_trunc_lbl(s: str, max_len: u64) -> str {
+    if s.len() <= max_len { return s.clone() }
+    let b = std.bytes.of_str(s)
+    let end = if max_len > 2u64 { max_len - 2u64 } else { max_len }
+    loop {
+        if end > 0u64 && !s.is_char_boundary(end) { end -= 1u64; continue }
+        break
+    }
+    "${std.text.from_utf8_lossy(b[0u64..end])}.."
+}
+
+pub fn emit_attack_graph_svg_into(mut out: std.bytes.Bytes, r: HuntReport) {
+    let ag = build_attack_graph(r)
+    let n = ag.nodes.len()
+    let tier_counts: Vec<u64> = [0u64, 0u64, 0u64, 0u64]
+    let row_of: Vec<u64> = []
+    for nd in ag.nodes {
+        let ti = nd.tier.to_u64()
+        let t = if ti < 4u64 { ti } else { 3u64 }
+        row_of.push(tier_counts[t])
+        tier_counts[t] = tier_counts[t] + 1u64
+    }
+    let max_rows: u64 = 1u64
+    for tc in tier_counts { if tc > max_rows { max_rows = tc } }
+    let col_x: [u64; 4] = [24u64, 286u64, 548u64, 810u64]
+    let box_w: u64 = 196u64
+    let box_h: u64 = 36u64
+    let row_step: u64 = 52u64
+    let pad_top: u64 = 62u64
+    let svg_w: u64 = 1030u64
+    let svg_h: u64 = pad_top + max_rows * row_step + 44u64
+
+    let nx: Vec<u64> = []
+    let ny: Vec<u64> = []
+    for i in 0u64..n {
+        let ti = ag.nodes[i].tier.to_u64()
+        let t = if ti < 4u64 { ti } else { 3u64 }
+        nx.push(col_x[t])
+        ny.push(pad_top + row_of[i] * row_step)
+    }
+
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${svg_w} ${svg_h}\" width=\"${svg_w}\" height=\"${svg_h}\" role=\"img\" aria-label=\"attack graph with shortest kill-chain path and choke points\" style=\"background:#0d1117;border:1px solid #30363d;border-radius:8px;margin:10px 0\">")
+    out.push_str("<defs>")
+    out.push_str("<marker id=\"agArrDim\" markerWidth=\"7\" markerHeight=\"5\" refX=\"6\" refY=\"2.5\" orient=\"auto\"><path d=\"M0,0 L7,2.5 L0,5 z\" fill=\"#484f58\"/></marker>")
+    out.push_str("<marker id=\"agArrPath\" markerWidth=\"8\" markerHeight=\"6\" refX=\"7\" refY=\"3\" orient=\"auto\"><path d=\"M0,0 L8,3 L0,6 z\" fill=\"#f85149\"/></marker>")
+    out.push_str("</defs>")
+    let chain_hdr = if ag.shortest_path_labels.len() > 0u64 {
+        html_escape(std.text.join(ag.shortest_path_labels, " -> "))
+    } else { "no connected kill-chain path" }
+    out.push_str("<text x=\"24\" y=\"24\" fill=\"#e6edf3\" font-family=\"monospace\" font-size=\"12\" font-weight=\"700\">Attack Graph | nodes=${n} | edges=${ag.edges.len()} | components=${ag.base_components} | choke_points=${ag.choke_points.len()}</text>")
+    out.push_str("<text x=\"24\" y=\"40\" fill=\"#f85149\" font-family=\"monospace\" font-size=\"10\">Shortest kill chain: ${chain_hdr}</text>")
+    out.push_str("<text x=\"122\" y=\"54\" fill=\"#8b949e\" font-size=\"10\" text-anchor=\"middle\" font-family=\"monospace\">TOOLS</text>")
+    out.push_str("<text x=\"384\" y=\"54\" fill=\"#8b949e\" font-size=\"10\" text-anchor=\"middle\" font-family=\"monospace\">ENTITIES</text>")
+    out.push_str("<text x=\"646\" y=\"54\" fill=\"#8b949e\" font-size=\"10\" text-anchor=\"middle\" font-family=\"monospace\">CORRELATIONS</text>")
+    out.push_str("<text x=\"908\" y=\"54\" fill=\"#8b949e\" font-size=\"10\" text-anchor=\"middle\" font-family=\"monospace\">ATT&amp;CK STAGES</text>")
+
+    // Draw background edges first, then shortest kill-chain path edges on top.
+    for ei in 0u64..ag.edges.len() {
+        if contains_u64(ag.shortest_path_edges.view_of(), ei) { continue }
+        let e = ag.edges[ei]
+        let sx = nx[e.src] + box_w
+        let sy = ny[e.src] + box_h / 2u64
+        let dx = nx[e.dst]
+        let dy = ny[e.dst] + box_h / 2u64
+        let mx = (sx + dx) / 2u64
+        out.push_str("<path data-edge=\"${html_escape(e.kind)}\" d=\"M${sx},${sy} C${mx},${sy} ${mx},${dy} ${dx},${dy}\" fill=\"none\" stroke=\"#484f58\" stroke-opacity=\"0.55\" stroke-width=\"1.2\" marker-end=\"url(#agArrDim)\"/>")
+    }
+    for ei in ag.shortest_path_edges {
+        if ei >= ag.edges.len() { continue }
+        let e = ag.edges[ei]
+        let sx = nx[e.src] + box_w
+        let sy = ny[e.src] + box_h / 2u64
+        let dx = nx[e.dst]
+        let dy = ny[e.dst] + box_h / 2u64
+        let mx = (sx + dx) / 2u64
+        out.push_str("<path data-edge=\"shortest_path\" d=\"M${sx},${sy} C${mx},${sy} ${mx},${dy} ${dx},${dy}\" fill=\"none\" stroke=\"#f85149\" stroke-width=\"2.4\" marker-end=\"url(#agArrPath)\"/>")
+    }
+
+    for i in 0u64..n {
+        let nd = ag.nodes[i]
+        let x = nx[i]
+        let y = ny[i]
+        let on_path = contains_u64(ag.shortest_path.view_of(), i)
+        let cp_opt = find_choke(ag.choke_points.view_of(), i)
+        let is_choke = cp_opt.is_some()
+        let base_col = match nd.kind {
+            "tool" => "#58a6ff"
+            "entity" => "#3fb950"
+            "rule" => "#f0883e"
+            _ => "#bc8cff"
+        }
+        let border = if on_path { "#f85149" } else if is_choke { "#d29922" } else { base_col }
+        let fill = if on_path { "#2d1418" } else if is_choke { "#2b2110" } else { "#161b22" }
+        let sw = if on_path { "2.2" } else if is_choke { "1.8" } else { "1.2" }
+        let dash = if is_choke && !on_path { " stroke-dasharray=\"5,2\"" } else { "" }
+        let attrs = "data-node-kind=\"${html_escape(nd.kind)}\""
+        if on_path { attrs = "$attrs data-on-path=\"true\"" }
+        if is_choke { attrs = "$attrs data-choke=\"true\"" }
+        let tip = match cp_opt {
+            .Some(cp) => "${nd.kind}: ${nd.label} (choke point: ${cp.components_after_removal} comps if removed, isolates ${cp.isolated_nodes}, -${cp.blast_reduction_pct}%)"
+            .None => "${nd.kind}: ${nd.label} (severity=${severity_str(nd.severity)})"
+        }
+        let shown_lbl = if is_choke { ag_trunc_lbl(nd.label, 19u64) } else { ag_trunc_lbl(nd.label, 25u64) }
+        out.push_str("<g $attrs><title>${html_escape(tip)}</title>")
+        if on_path && is_choke {
+            out.push_str("<rect x=\"${x - 3u64}\" y=\"${y - 3u64}\" width=\"${box_w + 6u64}\" height=\"${box_h + 6u64}\" rx=\"8\" fill=\"none\" stroke=\"#d29922\" stroke-width=\"1.4\" stroke-dasharray=\"4,2\"/>")
+        }
+        out.push_str("<rect x=\"$x\" y=\"$y\" width=\"$box_w\" height=\"$box_h\" rx=\"6\" fill=\"$fill\" stroke=\"$border\" stroke-width=\"$sw\"$dash/>")
+        let tx = if is_choke { x + 8u64 } else { x + box_w / 2u64 }
+        let anchor = if is_choke { "start" } else { "middle" }
+        out.push_str("<text x=\"$tx\" y=\"${y + 22u64}\" fill=\"#e6edf3\" font-size=\"10\" font-family=\"monospace\" text-anchor=\"$anchor\">${html_escape(shown_lbl)}</text>")
+        if is_choke {
+            let px = x + box_w - 44u64
+            out.push_str("<rect x=\"$px\" y=\"${y + 11u64}\" width=\"38\" height=\"14\" rx=\"3\" fill=\"#d29922\"/>")
+            out.push_str("<text x=\"${px + 19u64}\" y=\"${y + 21u64}\" text-anchor=\"middle\" fill=\"#0d1117\" font-size=\"8\" font-weight=\"700\" font-family=\"monospace\">CHOKE</text>")
+        }
+        out.push_str("</g>")
+    }
+
+    let ly = svg_h - 14u64
+    out.push_str("<text x=\"24\" y=\"$ly\" fill=\"#8b949e\" font-family=\"monospace\" font-size=\"10\">Legend: <tspan fill=\"#f85149\">shortest kill-chain path</tspan> · <tspan fill=\"#d29922\">Tarjan choke point (CHOKE)</tspan> · <tspan fill=\"#58a6ff\">tool</tspan> · <tspan fill=\"#3fb950\">entity</tspan> · <tspan fill=\"#f0883e\">rule</tspan> · <tspan fill=\"#bc8cff\">stage</tspan></text>")
+    out.push_str("</svg>")
+}
+
+pub fn emit_attack_graph_svg(r: HuntReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    emit_attack_graph_svg_into(mut out, r)
+    std.text.from_utf8_lossy(out.view_of())
+}

@@ -524,3 +524,66 @@ test "v1.7.0 HUNT-CORR-029 and HUNT-CORR-030 cross-tool correlation" {
     assert has_corr(rep, "HUNT-CORR-029")
     assert has_corr(rep, "HUNT-CORR-030")
 }
+
+test "v2.0.0 attack graph computes shortest kill-chain path, Tarjan choke points, and escapes SVG" {
+    let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"dc01.evtx\",\"sigma_hits\":[{\"rule_id\":\"SIG-EXEC-1\",\"title\":\"PS\",\"level\":\"high\",\"computer\":\"DC01<script>\",\"tags\":[\"attack.t1059.001\"]}]}")
+    let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"dc01.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-004\",\"severity\":\"high\",\"src_ip\":\"DC01<script>\",\"message\":\"C2 beacon\",\"tags\":[\"attack.t1071\"]}]}")
+    let fs: Vec<HuntFinding> = []
+    let ws: Vec<str> = []
+    ingest_artifact_json(evtx.view_of(), "dc01.evtx.json", mut fs, mut ws)
+    ingest_artifact_json(pcap.view_of(), "dc01.pcap.json", mut fs, mut ws)
+    let rep = correlate_findings_scoped(fs, ws, "entity", [])
+    let ag = build_attack_graph(rep)
+    assert ag.nodes.len() >= 4u64
+    assert ag.edges.len() >= 3u64
+    assert ag.base_components == 1u64
+    assert ag.shortest_path.len() >= 4u64
+    assert ag.choke_points.len() >= 1u64
+    // Entity DC01<script> bridges sensors to HUNT-CORR-001 -> must be a Tarjan articulation point
+    let found_ent_choke = false
+    for cp in ag.choke_points {
+        if cp.kind == "entity" && cp.components_after_removal >= 2u64 { found_ent_choke = true }
+    }
+    assert found_ent_choke
+
+    let j = emit_attack_graph_json(rep)
+    assert j.contains("\"schema\":\"blood-hunt-attack-graph/v1\"")
+    assert j.contains("\"choke_points\":[")
+    assert j.contains("\"shortest_kill_chain\":{")
+
+    let svg = emit_attack_graph_svg(rep)
+    assert svg.contains("aria-label=\"attack graph with shortest kill-chain path and choke points\"")
+    assert svg.contains("data-edge=\"shortest_path\"")
+    assert svg.contains("data-choke=\"true\"")
+    assert svg.contains("dc01&lt;script&gt;")
+    assert !svg.contains("<script")
+
+    let html = emit_html(rep)
+    assert html.contains("Attack Graph (Shortest Kill-Chain Path")
+    assert !html.contains("## Kill-Chain Tactic Progression")
+    assert !html.contains("<script>")
+
+    // Model 9 matches naive component-cut oracle and catches planted mutant
+    assert !check_attack_graph_tarjan_model(true).violated && check_attack_graph_tarjan_model(false).violated
+}
+
+test "v2.0.0 iterative Tarjan articulation points match naive cut oracle on random graphs" (seed: u64, mut random: std.Tape) {
+    let n_u = 2u64 + random.pick(11u64)
+    let edges: Vec<AttackEdge> = []
+    let max_pairs = n_u * (n_u - 1u64) / 2u64
+    let m = if max_pairs > 0u64 { random.pick(max_pairs + 1u64) } else { 0u64 }
+    for _ in 0u64..m {
+        let u = random.pick(n_u)
+        let v = random.pick(n_u)
+        if u != v {
+            edges.push(AttackEdge { src: u, dst: v, kind: "observes", weight: 1u64 })
+        }
+    }
+    let adj = build_undirected_adj(n_u, edges.view_of())
+    let base_c = count_components_skipping(n_u, adj.view_of(), -1i64).0
+    let aps = find_articulation_points_raw(n_u, adj.view_of())
+    for v in 0u64..n_u {
+        let oracle_cut = count_components_skipping(n_u, adj.view_of(), v.to_i64()).0 > base_c
+        assert aps[v] == oracle_cut
+    }
+}

@@ -498,7 +498,10 @@ pub fn emit_html(r: HuntReport) -> str {
     out.push_str("<div class=\"kpi\"><div class=\"l\">Tactic Stages</div><div class=\"v\">${r.tactic_span}/12</div></div>")
     out.push_str("</div><h2>Kill-Chain Tactic Progression</h2>")
     emit_tactic_matrix_svg(mut out, r)
-    out.push_str("<h2>Kill-Chain Attack Graph</h2>")
+    out.push_str("<h2>Attack Graph (Shortest Kill-Chain Path &amp; Tarjan Choke Points)</h2><div style=\"overflow-x:auto\">")
+    emit_attack_graph_svg_into(mut out, r)
+    out.push_str("</div>")
+    out.push_str("<h2>Bipartite Correlation Graph</h2>")
     emit_kill_chain_svg(mut out, r)
     if r.entity_risks.len() > 0u64 {
         out.push_str("<h2>Entity Blast-Radius Ranking</h2><table><thead><tr><th>Entity</th><th>Score</th><th>Grade</th><th>Stages</th><th>Corrs</th><th>Findings</th><th>Tools</th><th>Top Rules</th></tr></thead><tbody>")
@@ -521,18 +524,6 @@ pub fn emit_html(r: HuntReport) -> str {
         }
         out.push_str("</tbody></table>")
     }
-    if r.phases.len() > 0u64 {
-        out.push_str("\n## Kill-Chain Tactic Progression\n\n| Stage | Tactic | Max Sev | Hits | Tools | Rules |\n|---|---|---|---|---|---|\n")
-        for p in r.phases {
-            out.push_str("| `${p.stage_index + 1u8}` | `${p.tactic}` | `${severity_str(p.max_severity)}` | `${p.hits}` | ${std.text.join(p.tools, ", ")} | ${std.text.join(p.rule_ids, ", ")} |\n")
-        }
-    }
-    if r.entity_risks.len() > 0u64 {
-        out.push_str("\n## Entity Blast-Radius Ranking\n\n| Entity | Score | Grade | Stages | Corrs | Findings | Top Rules |\n|---|---|---|---|---|---|---|\n")
-        for er in r.entity_risks {
-            out.push_str("| `${er.entity}` | `${er.score}/100` | `${er.risk_grade}` | `${er.stages_hit}/12` | `${er.correlations_count}` | `${er.findings_count}` | ${std.text.join(er.top_rules, ", ")} |\n")
-        }
-    }
     if r.timeline.len() > 0u64 {
         out.push_str("<h2>Chronological Timeline (ISO-8601)</h2><table><thead><tr><th>Timestamp</th><th>Tool</th><th>Rule</th><th>Sev</th><th>Entity</th><th>Message</th></tr></thead><tbody>")
         for te in r.timeline {
@@ -541,7 +532,7 @@ pub fn emit_html(r: HuntReport) -> str {
         }
         out.push_str("</tbody></table>")
     }
-    out.push_str("<footer>Generated offline by blood-hunt v${VERSION} (pure Blood 0.0.29, caps: [] core, 0-script CWE-79 escaped HTML). Integrity digests use pre-alpha std.crypto for change detection and provenance.</footer></body></html>")
+    out.push_str("<footer>Generated offline by blood-hunt v${VERSION} (pure Blood 0.0.30, caps: [] core, 0-script CWE-79 escaped HTML). Integrity digests use pre-alpha std.crypto for change detection and provenance.</footer></body></html>")
     std.text.from_utf8_lossy(out.view_of())
 }
 
