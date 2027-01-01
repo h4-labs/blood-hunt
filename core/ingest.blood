@@ -25,7 +25,7 @@ fn enrich_rule_tags(tool: str, rid: str, mut tags: Vec<str>) {
     if r_up == "BRAY031" || r_up == "BRAY032" {
         if !tags.contains("attack.t1574.006") { tags.push("attack.t1574.006") }
     }
-    if r_up == "BSBOM-BIN-008" || r_up == "BSBOM-BIN-009" || r_up == "BSBOM-BIN-010" || r_up == "BSBOM-BIN-011" {
+    if r_up == "BSBOM-BIN-008" || r_up == "BSBOM-BIN-009" || r_up == "BSBOM-BIN-010" || r_up == "BSBOM-BIN-011" || r_up == "BSBOM-BIN-012" || r_up == "BSBOM-BIN-013" {
         if !tags.contains("binary") { tags.push("binary") }
         if !tags.contains("supply-chain") { tags.push("supply-chain") }
     }
@@ -73,6 +73,16 @@ fn j_str(cur: std.json.Cursor, name: str) -> str {
         .Some(fc) => {
             let s_opt: Option<str> = try { .Some(fc.as_str()?) } catch { std.json.Bad { .. } => .None }
             match s_opt { .Some(s) => s, .None => "" }
+        }
+        .None => ""
+    }
+}
+
+fn j_u64_str(cur: std.json.Cursor, name: str) -> str {
+    match j_opt(cur, name) {
+        .Some(fc) => {
+            let n_opt: Option<u64> = try { .Some(fc.as_u64()?) } catch { std.json.Bad { .. } => .None }
+            match n_opt { .Some(n) => "$n", .None => "" }
         }
         .None => ""
     }
@@ -319,6 +329,30 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
         let src = j_str(root, "source")
         let src_val = if src.len() > 0u64 { src } else { source_name.clone() }
         let src_ent = normalize_entity(src_val)
+        let ja4s_by_pkt: std.SecureMap<str, str> = std.SecureMap.with_key(derive_sip_key("blood-hunt-ja4s-pkt"))
+        let ja4s_by_ip: std.SecureMap<str, str> = std.SecureMap.with_key(derive_sip_key("blood-hunt-ja4s-ip"))
+        match j_opt(root, "tls") {
+            .Some(tc) => {
+                let tcur = tc
+                loop (ti: u64 = 0u64) {
+                    if ti >= MAX_FINDINGS { break }
+                    let tr = match j_next_elem(mut tcur) { .Some(x) => x, .None => break }
+                    let j4s = j_str(tr, "ja4s")
+                    if j4s.len() > 0u64 {
+                        let pkt_k = j_u64_str(tr, "packet")
+                        if pkt_k.len() > 0u64 {
+                            let _ = ja4s_by_pkt.insert(pkt_k, j4s.clone())
+                        }
+                        let ip_k = std.text.ascii_lower_str(j_str(tr, "src_ip").trim().clone())
+                        if ip_k.len() > 0u64 {
+                            let _ = ja4s_by_ip.insert(ip_k, j4s)
+                        }
+                    }
+                    continue(ti + 1u64)
+                }
+            }
+            .None => {}
+        }
         match j_opt(root, "alerts") {
             .Some(ac) => {
                 let acur = ac
@@ -333,7 +367,30 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                     else if rid == "PCAP-SEC-003" { tgs.push("attack.t1040"); tgs.push("cleartext"); tgs.push("secret") }
                     else if rid == "PCAP-SEC-004" { tgs.push("attack.t1071"); tgs.push("attack.command-and-control") }
                     else if rid == "PCAP-SEC-005" { tgs.push("attack.t1046"); tgs.push("attack.discovery") }
-                    else if rid == "PCAP-SEC-006" { tgs.push("cwe-327"); tgs.push("crypto") }
+                    else if rid == "PCAP-SEC-006" {
+                        tgs.push("cwe-327"); tgs.push("crypto")
+                        let pkt_k = j_u64_str(a, "packet")
+                        let fp_pkt: Option<str> = if pkt_k.len() > 0u64 {
+                            try { .Some(ja4s_by_pkt.get(pkt_k)?) } catch { std.NotFound { .. } => .None }
+                        } else { .None }
+                        let fp_opt: Option<str> = match fp_pkt {
+                            .Some(v) => .Some(v)
+                            .None => {
+                                let ip_k = std.text.ascii_lower_str(host_hint.trim().clone())
+                                if ip_k.len() > 0u64 {
+                                    try { .Some(ja4s_by_ip.get(ip_k)?) } catch { std.NotFound { .. } => .None }
+                                } else { .None }
+                            }
+                        }
+                        match fp_opt {
+                            .Some(fp) => {
+                                if fp.len() > 0u64 {
+                                    tgs.push("ja4s:${std.text.ascii_lower_str(fp)}")
+                                }
+                            }
+                            .None => {}
+                        }
+                    }
                     else if rid == "PCAP-SEC-007" { tgs.push("attack.t1105") }
                     else if rid == "PCAP-SEC-009" { tgs.push("attack.t1557.002") }
                     else if rid == "PCAP-SEC-010" { tgs.push("attack.t1048.003"); tgs.push("attack.exfiltration") }
