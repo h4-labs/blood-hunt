@@ -399,6 +399,51 @@ assert "HUNT-CORR-037" in corr_ids, f"HUNT-CORR-037 missing from real-binary cor
 assert not any("unrecognized JSON report schema" in w for w in corr_rep.get("warnings", [])), f"unexpected schema warnings: {corr_rep.get('warnings')}"
 print(f"suite_audit: real-binary MCP 2026-07-28 E2E verified (ocsf_lines={len(ocsf_lines)}, recon={sorted(recon_ids)}, corr=HUNT-CORR-037)")
 
+# Real-binary native-addon / FFI export supply-chain E2E proof: bundletrace + blood-sbom -> blood-hunt HUNT-CORR-038
+bt_addon_dir = d / "fixtures" / "bt-addon"
+bt_addon_dir.mkdir(parents=True, exist_ok=True)
+(bt_addon_dir / "addon.js").write_text('const addon = require("./addon.node");\nmodule.exports = addon;\n', encoding="utf-8")
+bt_addon_out = d / "reports" / "bt-addon.json"
+subprocess.run([str(bin_dir / "bundletrace"), "scan", str(bt_addon_dir), "--format", "json", "--out", str(bt_addon_out)], check=True)
+bt_addon_rep = json.loads(bt_addon_out.read_text(encoding="utf-8"))
+assert any(f.get("rule_id") == "BT-NATIVELOAD-001" for f in bt_addon_rep.get("findings", [])), f"missing BT-NATIVELOAD-001: {bt_addon_rep.get('findings')}"
+
+bsbom_ffi_dir = d / "fixtures" / "bsbom-ffi"
+bsbom_ffi_dir.mkdir(parents=True, exist_ok=True)
+(bsbom_ffi_dir / "package.blood").write_text(
+    'Package {\n'
+    '    name: "cdylib_root"\n'
+    '    version: "0.1.0"\n'
+    '    toolchain: "0.0.30"\n'
+    '    caps: []\n'
+    '    ffi: Ffi {\n'
+    '        links: [\n'
+    '            Link {\n'
+    '                target: "linux-x64"\n'
+    '                c_sources: ["helper.c"]\n'
+    '                exports: ["plugin_init"]\n'
+    '            }\n'
+    '        ]\n'
+    '    }\n'
+    '}\n',
+    encoding="utf-8",
+)
+bsbom_ffi_out = d / "reports" / "bsbom-ffi.json"
+p_bs = subprocess.run([str(bin_dir / "blood-sbom"), "scan", str(bsbom_ffi_dir), "--format", "json"], capture_output=True, text=True, check=True)
+bsbom_ffi_out.write_text(p_bs.stdout, encoding="utf-8")
+bsbom_ffi_rep = json.loads(p_bs.stdout)
+assert any(f.get("rule_id") in ("BSBOM-FFI-008", "BSBOM-FFI-009") for f in bsbom_ffi_rep.get("findings", [])), f"missing BSBOM-FFI-008/009: {bsbom_ffi_rep.get('findings')}"
+
+p_corr38 = subprocess.run(
+    [str(bin_dir / "blood-hunt"), "correlate", str(bt_addon_out), str(bsbom_ffi_out), "--scope", "global", "--format", "json"],
+    capture_output=True, text=True, check=True,
+)
+corr38_rep = json.loads(p_corr38.stdout)
+corr38_ids = {c.get("rule_id") for c in corr38_rep.get("correlations", [])}
+assert "HUNT-CORR-038" in corr38_ids, f"HUNT-CORR-038 missing: {corr38_ids}, warnings={corr38_rep.get('warnings')}"
+assert not any("unrecognized JSON report schema" in w for w in corr38_rep.get("warnings", [])), f"unexpected schema warnings: {corr38_rep.get('warnings')}"
+print("suite_audit: real-binary native-addon/FFI E2E verified (BT-NATIVELOAD-001 + BSBOM-FFI-009 -> HUNT-CORR-038)")
+
 # Verify uniform in-toto Statement v1 output across all 6 updated flagship tools (strict 64-hex lowercase subject digests)
 import re
 intoto_specs = [
