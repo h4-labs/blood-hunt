@@ -6,11 +6,11 @@ Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain co
 - **Minimal CLI & MCP authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]`. Zero `.Net`, zero `.Process`, zero `allow_ffi` (verified by `9/9` compile-time `service_wiring` leak controls).
 - **Zero-import WASM32 Incident Studio:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`0` host imports, strict CSP, zero external requests) — includes a **one-click 6-tool Demo Incident Case**, interactive clickable **SVG Kill-Chain Attack Graph** (`Tools -> Correlated Chains -> Entities`), **Entity Swimlane Timeline**, **Chain-of-Custody SHA-256 Manifest**, Global vs Entity-Scoped toggle, and direct offline **HTML Dossier** download.
 - **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v2.4.0` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier, Attack Graph JSON (`attack-graph`), ATT&CK Navigator v4.5 layer & tactics/blast-radius JSON outputs, JUnit XML (`--format junit`), `--exclude-rule` / `--baseline` delta gating, and `--fail-on` CI gating.
-- **Verification (`v2.4.0`):** `blood check --all-errors` (`blood 0.0.30`), `blood lint --json` (`0/0/0` errors/warnings/advice), `28/28` tests (incl. iterative Tarjan vs naive cut oracle, `GraphDiff` conservation/antisymmetry, and `diff-matrix` conservation/monotonicity `std.Tape` property tests), `11/11` formal state-machine models with mutant proofs, `26/26` streaming stdio MCP `2026-07-28` checks (`13` tools incl. `hunt_diff` & `hunt_diff_matrix`, live reply before EOF + Attack Graph JSON/SVG + Gate Matrix JSON/SVG + JUnit XML), reproducible dual `wasm32-unknown-unknown --emit cdylib --release` build (`982,075 B`, `0` host imports, SHA-256 `79f408b4d5549aa8aacd2ae972bba8ead3f1605326f476c7927fd4274ba8659f`), `8/8` Node.js `wasm32` runtime tests (incl. `bhunt_diff` & `bhunt_diff_matrix`), and live 5-tool E2E gate proof (`bloodray v9.2.1`, `blood-sbom v1.9.0`, `blood-evtx v0.13.0`, `blood-pcap v0.13.0`, `blood-yara v0.12.0`).
+- **Verification (`v2.5.0`):** `blood check --all-errors` (`blood 0.0.30`), `blood lint --json` (`0/0/0` errors/warnings/advice), `28/28` tests (incl. iterative Tarjan vs naive cut oracle, `GraphDiff` conservation/antisymmetry, and 6-domain `diff-matrix` conservation/monotonicity `std.Tape` property tests), `11/11` formal state-machine models with mutant proofs, `26/26` streaming stdio MCP `2026-07-28` checks (`13` tools, `35` rules, `HUNT-CORR-001..035`), reproducible dual `wasm32-unknown-unknown --emit cdylib --release` build (`1,007,854 B`, `0` host imports, SHA-256 `31d39315baf1791a9ef049cf4b249403fdd7ec6db29212a7909282bc35031cfd`), `8/8` Node.js `wasm32` runtime tests (incl. `bhunt_diff` & 6-domain `bhunt_diff_matrix`), and live 6-tool E2E gate proof (`bloodray v9.2.1`, `blood-sbom v1.9.0`, `blood-evtx v0.13.0`, `blood-pcap v0.13.0`, `blood-yara v0.12.0`, `bundletrace v0.17.0`).
 
 > **Note:** Chain-of-custody SHA-256 digests use pre-alpha Blood `std.crypto.sha256` for provenance and change detection, not cryptographic compliance certification.
 
-## Correlation Rules (`HUNT-CORR-001..034`)
+## Correlation Rules (`HUNT-CORR-001..035`)
 
 - `HUNT-CORR-001` — Execution + Network C2 Beaconing Chain (`Critical`)
 - `HUNT-CORR-002` — Credential Theft + Cleartext Exposure / Exfiltration (`Critical`)
@@ -46,6 +46,7 @@ Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain co
 - `HUNT-CORR-032` — Differential Taint or SBOM Regression + Runtime Execution Signal (`Critical`)
 - `HUNT-CORR-033` — Differential Endpoint/EVTX + Binary/YARA RWX or Packing Regression (`Critical`)
 - `HUNT-CORR-034` — Differential Network/JA4S + Endpoint/Malware Regression (`Critical`)
+- `HUNT-CORR-035` — Packaged JS/ASAR/IPC/WebMCP Regression + Cross-Domain Regression (`Critical`)
 
 ## Supported Inputs
 
@@ -77,7 +78,7 @@ blood-hunt mcp
 ## GitHub Action
 
 ```yaml
-- uses: h4-labs/blood-hunt@v2.4.0
+- uses: h4-labs/blood-hunt@v2.5.0
   with:
     paths: "sbom.sarif evtx.json pcap.json yara.json"
     scope: entity

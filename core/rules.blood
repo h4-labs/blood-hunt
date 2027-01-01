@@ -240,6 +240,13 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             description: "Links a newly introduced `blood-pcap-diff/v1` alert, weak JA4/JA4S handshake, DNS loop, or cleartext credential regression with a concurrent regression in `blood-evtx-diff/v1`, `blood-yara-diff/v1`, `bloodray-taint-diff/v1`, or `blood-sbom` diff."
             remediation: "Block the newly observed network channel/JA4S endpoint, rotate exposed credentials, roll back the offending build or dependency update, and re-run cross-domain differential correlation."
         },
+        CorrRuleDoc {
+            id: "HUNT-CORR-035", title: "Packaged JS/ASAR/IPC/WebMCP Regression + Cross-Domain Regression"
+            severity: .Critical
+            tags: ["kill-chain", "bundletrace-diff", "regression", "supply-chain", "ai-agent", "attack.initial-access", "attack.t1195.002"]
+            description: "Links a newly introduced `bundletrace-diff/v1` auth downgrade, IPC regression, WebMCP schema drift, weak crypto regression, permission expansion, or new finding with a concurrent regression in `blood-sbom`, `bloodray-taint-diff/v1`, `blood-evtx-diff/v1`, `blood-pcap-diff/v1`, or `blood-yara-diff/v1`."
+            remediation: "Block release promotion, review the regressed JS/ASAR/extension diff (IPC validation, auth scheme, WebMCP schema, permissions), roll back offending artifacts, and re-run the 6-domain gate matrix."
+        },
     ]
 }
 

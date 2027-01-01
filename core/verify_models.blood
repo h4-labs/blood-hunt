@@ -331,7 +331,7 @@ pub fn check_diff_matrix_gate_model(enforce: bool) -> ModelResult {
         let m = build_diff_matrix(cs.0, [], cs.1)
         let obs_gate = if enforce { m.gate_verdict } else { "PASS" }
         if obs_gate != cs.2 { violated = true }
-        if m.domains_reported + m.domains_missing != 5u64 { violated = true }
+        if m.domains_reported + m.domains_missing != 6u64 { violated = true }
         if m.domains_regressed + m.domains_improved + m.domains_clear != m.domains_reported { violated = true }
         if m.composite_score > 1000u64 || m.composite_score < m.max_score { violated = true }
     }

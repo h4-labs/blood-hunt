@@ -34,10 +34,10 @@ async function runCall(inputBytes, fmt) {
 }
 
 const rules = JSON.parse(await runCall(new Uint8Array(0), "rules"));
-assert.equal(rules.rules.length, 34);
+assert.equal(rules.rules.length, 35);
 const tags = JSON.parse(await runCall(new Uint8Array(0), "tags"));
 assert.ok(tags.tags.length >= 9);
-console.log(`PASS [2/6]: rules JSON (34 HUNT-CORR rules, ${tags.tags.length} tags)`);
+console.log(`PASS [2/6]: rules JSON (35 HUNT-CORR rules, ${tags.tags.length} tags)`);
 
 const bundle = [
   JSON.stringify({ schema: "blood-yara-report/v1", source: "host-a.bin", matches: [{ rule_id: "BYARA-001", rule_name: "Inject", severity: "critical", tags: ["attack.t1055"] }] }),
@@ -46,7 +46,7 @@ const bundle = [
 ].join("\x1e");
 const repGlobal = JSON.parse(await runCall(new TextEncoder().encode(bundle), "json"));
 assert.equal(repGlobal.schema, "blood-hunt-report/v1");
-assert.equal(repGlobal.version, "2.4.0");
+assert.equal(repGlobal.version, "2.5.0");
 assert.equal(repGlobal.bundle_sha256.length, 64);
 assert.equal(repGlobal.evidence_digests.length, 3);
 assert.ok(repGlobal.correlations.some((c) => c.rule_id === "HUNT-CORR-001"));
@@ -180,21 +180,22 @@ const dmBundle = [
   JSON.stringify({ schema: "blood-evtx-diff/v1", base: "a.evtx", head: "b.evtx", verdict: "remediated", regression_score: 0, introduced_count: 1, fixed_count: 0, persisted_count: 0, items: [{ state: "introduced", category: "sigma", rule_id: "S1", severity: "critical", label: "<script>dm</script>" }] }),
   JSON.stringify({ schema: "blood-pcap-diff/v1", base: "a.pcap", head: "b.pcap", verdict: "clear", regression_score: 0, introduced_count: 0, fixed_count: 0, persisted_count: 0, new_ja4_count: 0, items: [] }),
   JSON.stringify({ schema: "blood-yara-diff/v1", base: "a.bin", head: "b.bin", verdict: "clear", regression_score: 0, introduced_count: 0, fixed_count: 0, persisted_count: 0, rwx_delta: [0, 1], high_entropy_delta: [0, 0], items: [] }),
+  JSON.stringify({ schema: "bundletrace-diff/v1", before_target: "app-v1.asar", after_target: "app-v2.asar", verdict: "regressed", regression_score: 200, introduced_count: 1, fixed_count: 0, auth_changes: [], ipc_regressions: [{ channel: "exec", reason: "unvalidated" }], webmcp_changed: [], crypto_regressions: [], permissions_added: [], findings_new: [], findings_resolved: [] }),
 ].join("\x1e");
 const dmObj = JSON.parse(await runMatrix(dmBundle, "json"));
 assert.equal(dmObj.schema, "blood-hunt-diff-matrix/v1");
 assert.equal(dmObj.gate_verdict, "BLOCK");
 assert.equal(dmObj.coverage, "full");
-assert.equal(dmObj.domains_reported, 5);
-assert.equal(dmObj.domains_regressed, 3);
+assert.equal(dmObj.domains_reported, 6);
+assert.equal(dmObj.domains_regressed, 4);
 const dmSvg = await runMatrix(dmBundle, "svg");
-assert.ok(dmSvg.includes("<svg ") && dmSvg.includes('data-gate="BLOCK"') && dmSvg.includes("&lt;script&gt;dm&lt;/script&gt;") && !dmSvg.includes("<script"));
+assert.ok(dmSvg.includes("<svg ") && dmSvg.includes('data-gate="BLOCK"') && dmSvg.includes('data-domain="bundle-asar"') && dmSvg.includes("&lt;script&gt;dm&lt;/script&gt;") && !dmSvg.includes("<script"));
 const dmMd = await runMatrix(dmBundle, "md");
-assert.ok(dmMd.includes("5-Domain Security Gate Matrix") && dmMd.includes("BLOCK"));
+assert.ok(dmMd.includes("6-Domain Security Gate Matrix") && dmMd.includes("BLOCK"));
 const dmStrict = JSON.parse(await runMatrix(JSON.stringify({ schema: "bloodray-taint-diff/v1", path_a: "a", path_b: "b", verdict: "clear", regression_score: 0, introduced_count: 0, fixed_count: 0, persisted_count: 0, flows: [] }), "json-strict"));
 assert.equal(dmStrict.gate_verdict, "BLOCK");
-assert.equal(dmStrict.domains_missing, 4);
+assert.equal(dmStrict.domains_missing, 5);
 const dmBad = JSON.parse(await runMatrix("{bad", "json"));
 assert.equal(dmBad.warnings.length, 1);
-console.log("PASS [8/8]: bhunt_diff_matrix 5-domain gate JSON/SVG/MD/strict/malformed verified in 0-import wasm32");
+console.log("PASS [8/8]: bhunt_diff_matrix 6-domain gate JSON/SVG/MD/strict/malformed verified in 0-import wasm32");
 console.log("ALL WASM32 NODE RUNTIME TESTS PASSED");
