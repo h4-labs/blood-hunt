@@ -424,3 +424,28 @@ test "v140_bray033_034_tactics_entity_risks_and_nav_corroboration" {
     // Model 8 passes and catches planted mutant
     assert !check_tactic_progression_monotonic(true).violated && check_tactic_progression_monotonic(false).violated
 }
+
+test "v141_bsbom_bin_012_013_and_ja4s_enrichment" {
+    let f: Vec<HuntFinding> = []; let w: Vec<str> = []
+    let sbom = std.bytes.of_str("{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"blood-sbom\"}},\"results\":[{\"ruleId\":\"BSBOM-BIN-012\",\"level\":\"error\",\"message\":{\"text\":\"PE EP in RW section\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"gw-1.exe\"}}}]},{\"ruleId\":\"BSBOM-BIN-013\",\"level\":\"error\",\"message\":{\"text\":\"ELF PT_INTERP /tmp/ld.so\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"gw-1.elf\"}}}]}]}]}")
+    let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"gw-1.pcap\",\"tls\":[{\"packet\":7,\"is_server\":true,\"src_ip\":\"GW-1\",\"ja4s\":\"t130200_1301_234ea6891581\",\"weak\":true}],\"alerts\":[{\"rule_id\":\"PCAP-SEC-006\",\"packet\":7,\"severity\":\"medium\",\"src_ip\":\"GW-1\",\"message\":\"weak tls\"},{\"rule_id\":\"PCAP-SEC-004\",\"packet\":9,\"severity\":\"high\",\"src_ip\":\"GW-1\",\"message\":\"beacon\"}]}")
+    ingest_artifact_json(sbom.view_of(), "sbom.sarif", mut f, mut w)
+    ingest_artifact_json(pcap.view_of(), "pcap.json", mut f, mut w)
+
+    // No duplicate findings added for tls array; ja4s attached as tag on PCAP-SEC-006
+    assert f.len() == 4u64
+    let has_ja4s_tag = false
+    for x in f {
+        if x.rule_id == "PCAP-SEC-006" {
+            for tg in x.tags {
+                if tg == "ja4s:t130200_1301_234ea6891581" { has_ja4s_tag = true }
+            }
+        }
+    }
+    assert has_ja4s_tag
+
+    let rep = correlate_findings_scoped(f, w, "global", [])
+    assert has_corr(rep, "HUNT-CORR-011")
+    assert has_corr(rep, "HUNT-CORR-018")
+    assert has_corr(rep, "HUNT-CORR-024")
+}

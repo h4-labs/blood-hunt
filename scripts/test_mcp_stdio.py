@@ -29,7 +29,7 @@ by_id = {m.get("id"): m for m in msgs}
 assert len(msgs) == 16
 assert by_id[1]["result"]["protocolVersion"] == "2026-07-28"
 assert by_id[1]["result"]["serverInfo"]["name"] == "blood-hunt"
-assert by_id[1]["result"]["serverInfo"]["version"] == "1.4.0"
+assert by_id[1]["result"]["serverInfo"]["version"] == "1.4.1"
 assert len(by_id[2]["result"]["tools"]) == 10
 sarif = json.loads(by_id[3]["result"]["content"][0]["text"])
 assert sarif["version"] == "2.1.0" and len(sarif["runs"][0]["results"]) >= 1

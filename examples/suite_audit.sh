@@ -20,12 +20,12 @@ fetch_tool() {
   rm -rf "$tmp"
 }
 
-fetch_tool blood-sbom v1.3.1 blood-sbom
+fetch_tool blood-sbom v1.4.0 blood-sbom
 fetch_tool bloodray   v7.9.0 bloodray
-fetch_tool blood-evtx v0.9.1 blood-evtx
-fetch_tool blood-pcap v0.9.1 blood-pcap
+fetch_tool blood-evtx v0.10.0 blood-evtx
+fetch_tool blood-pcap v0.10.0 blood-pcap
 fetch_tool blood-yara v0.8.0 blood-yara
-fetch_tool blood-hunt v1.4.0 blood-hunt
+fetch_tool blood-hunt v1.4.1 blood-hunt
 
 # Scan the real blood-hunt Linux ELF64 binary with blood-sbom, bloodray, and blood-yara
 "${BIN_DIR}/blood-sbom" scan "${BIN_DIR}/blood-hunt" --format sarif > "$OUT_DIR/reports/blood-hunt-sbom.sarif"
