@@ -3,9 +3,9 @@ set -euo pipefail
 
 OUT_DIR="${1:-./suite-audit-out}"
 BIN_DIR="${OUT_DIR}/bin"
-mkdir -p "$BIN_DIR" "$OUT_DIR/reports" "$OUT_DIR/fixtures"
+mkdir -p "$BIN_DIR" "$OUT_DIR/reports" "$OUT_DIR/diffs" "$OUT_DIR/fixtures/bt-a" "$OUT_DIR/fixtures/bt-b"
 
-fetch_tool() {
+fetch_blood_tool() {
   local repo="$1" tag="$2" bin="$3"
   local arch="linux-x86_64"
   [ "$(uname -m)" = "aarch64" ] && arch="linux-arm64"
@@ -20,19 +20,38 @@ fetch_tool() {
   rm -rf "$tmp"
 }
 
-fetch_tool blood-sbom v1.8.0 blood-sbom
-fetch_tool bloodray   v9.1.0 bloodray
-fetch_tool blood-evtx v0.12.0 blood-evtx
-fetch_tool blood-pcap v0.12.0 blood-pcap
-fetch_tool blood-yara v0.11.0 blood-yara
-fetch_tool blood-hunt v2.0.0 blood-hunt
+fetch_bundletrace() {
+  local tag="$1"
+  local archive="bundletrace-${tag}-x86_64-unknown-linux-gnu.tar.gz"
+  local base="https://github.com/h4-labs/bundletrace/releases/download/${tag}"
+  local tmp
+  tmp=$(mktemp -d)
+  curl -fsSL "${base}/${archive}" -o "${tmp}/${archive}"
+  curl -fsSL "${base}/SHA256SUMS.txt" -o "${tmp}/SHA256SUMS.txt"
+  (cd "$tmp" && grep "  ${archive}$" SHA256SUMS.txt | sha256sum -c - && tar -xzf "$archive")
+  install -m 0755 "${tmp}/bundletrace" "${BIN_DIR}/bundletrace"
+  rm -rf "$tmp"
+}
+
+fetch_blood_tool blood-sbom v1.9.0  blood-sbom
+fetch_blood_tool bloodray   v9.2.1  bloodray
+fetch_blood_tool blood-evtx v0.13.0 blood-evtx
+fetch_blood_tool blood-pcap v0.13.0 blood-pcap
+fetch_blood_tool blood-yara v0.12.0 blood-yara
+fetch_blood_tool blood-hunt v2.6.0  blood-hunt
+if [ "$(uname -m)" = "x86_64" ]; then
+  fetch_bundletrace v0.17.0
+else
+  echo "suite_audit: bundletrace prebuilt Linux binary requires x86_64" >&2
+  exit 1
+fi
 
 # Scan the real blood-hunt Linux ELF64 binary with blood-sbom, bloodray, and blood-yara
 "${BIN_DIR}/blood-sbom" scan "${BIN_DIR}/blood-hunt" --format sarif > "$OUT_DIR/reports/blood-hunt-sbom.sarif"
 "${BIN_DIR}/bloodray"   dossier "${BIN_DIR}/blood-hunt" --format json > "$OUT_DIR/reports/blood-hunt-bloodray.json"
 "${BIN_DIR}/blood-yara" scan "${BIN_DIR}/blood-hunt" --format json > "$OUT_DIR/reports/blood-hunt-yara.json"
 
-# Generate minimal deterministic EVTX + PCAP synthetic inputs for 6-tool end-to-end correlation
+# Generate minimal deterministic EVTX, PCAP, and JS bundle fixtures for 6-domain E2E proof
 python3 - "$OUT_DIR/fixtures" <<'PYEOF'
 import struct, sys, zlib
 from pathlib import Path
@@ -64,10 +83,16 @@ pc = bytearray(struct.pack("<IHHiIII", 0xa1b2c3d4, 2, 4, 0, 0, 65535, 1))
 frame = b"\x00"*12 + b"\x08\x00" + b"\x45\x00\x00\x28\x00\x01\x00\x00\x40\x06\x00\x00\x0a\x00\x00\x01\x0a\x00\x00\x02" + struct.pack("!HHIIHHHH", 49152, 443, 1, 0, 0x5002, 1024, 0, 0)
 pc += struct.pack("<IIII", 1767225600, 0, len(frame), len(frame)) + frame
 (fx / "sample.pcap").write_bytes(pc)
+
+(fx / "bt-a" / "app.js").write_text("fetch('https://api.example.com/v1/health');\n", encoding="utf-8")
+(fx / "bt-b" / "app.js").write_text("fetch('https://api.example.com/v1/health');\n", encoding="utf-8")
 PYEOF
 
 "${BIN_DIR}/blood-evtx" detect "${OUT_DIR}/fixtures/sample.evtx" --format json > "$OUT_DIR/reports/sample-evtx.json"
 "${BIN_DIR}/blood-pcap" detect "${OUT_DIR}/fixtures/sample.pcap" --format json > "$OUT_DIR/reports/sample-pcap.json"
+"${BIN_DIR}/blood-sbom" scan "${BIN_DIR}/blood-yara" --format json > "$OUT_DIR/reports/blood-yara-sbom.json"
+"${BIN_DIR}/blood-sbom" scan "${BIN_DIR}/blood-hunt" --format json > "$OUT_DIR/reports/blood-hunt-sbom.json"
+"${BIN_DIR}/blood-yara" scan "${BIN_DIR}/blood-yara" --format json > "$OUT_DIR/reports/blood-yara-self.json"
 
 REPORTS=(
   "$OUT_DIR/reports/blood-hunt-sbom.sarif"
@@ -76,14 +101,65 @@ REPORTS=(
   "$OUT_DIR/reports/sample-evtx.json"
   "$OUT_DIR/reports/sample-pcap.json"
 )
-"${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format summary > "$OUT_DIR/summary.txt"
-"${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format sarif   > "$OUT_DIR/correlated.sarif"
-"${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format custody > "$OUT_DIR/custody.json"
-"${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format mermaid > "$OUT_DIR/graph.mmd"
-"${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format html      > "$OUT_DIR/dossier.html"
-"${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format navigator > "$OUT_DIR/navigator.json"
+"${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format summary          > "$OUT_DIR/summary.txt"
+"${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format sarif            > "$OUT_DIR/correlated.sarif"
+"${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format custody          > "$OUT_DIR/custody.json"
+"${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format mermaid          > "$OUT_DIR/graph.mmd"
+"${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format html             > "$OUT_DIR/dossier.html"
+"${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format navigator        > "$OUT_DIR/navigator.json"
 "${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format tactics          > "$OUT_DIR/tactics.json"
 "${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format attack-graph     > "$OUT_DIR/attack-graph.json"
 "${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format attack-graph-svg > "$OUT_DIR/attack-graph.svg"
 "${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format junit            > "$OUT_DIR/junit.xml"
+
+# Generate all 6 real differential proofs and evaluate the 6-domain Gate Matrix
+"${BIN_DIR}/bloodray"    taint-diff "${BIN_DIR}/blood-yara" "${BIN_DIR}/blood-hunt" --count 3 --format json > "$OUT_DIR/diffs/taint-diff.json"
+"${BIN_DIR}/blood-sbom"  diff "$OUT_DIR/reports/blood-yara-sbom.json" "$OUT_DIR/reports/blood-hunt-sbom.json" --format json > "$OUT_DIR/diffs/sbom-diff.json"
+"${BIN_DIR}/blood-evtx"  diff "$OUT_DIR/reports/sample-evtx.json" "$OUT_DIR/reports/sample-evtx.json" --format json > "$OUT_DIR/diffs/evtx-diff.json"
+"${BIN_DIR}/blood-pcap"  diff "$OUT_DIR/reports/sample-pcap.json" "$OUT_DIR/reports/sample-pcap.json" --format json > "$OUT_DIR/diffs/pcap-diff.json"
+"${BIN_DIR}/blood-yara"  diff "$OUT_DIR/reports/blood-yara-self.json" "$OUT_DIR/reports/blood-hunt-yara.json" --format json > "$OUT_DIR/diffs/yara-diff.json"
+"${BIN_DIR}/bundletrace" diff "$OUT_DIR/fixtures/bt-a" "$OUT_DIR/fixtures/bt-b" --format json > "$OUT_DIR/diffs/bt-diff.json"
+
+DIFFS=(
+  "$OUT_DIR/diffs/taint-diff.json"
+  "$OUT_DIR/diffs/sbom-diff.json"
+  "$OUT_DIR/diffs/evtx-diff.json"
+  "$OUT_DIR/diffs/pcap-diff.json"
+  "$OUT_DIR/diffs/yara-diff.json"
+  "$OUT_DIR/diffs/bt-diff.json"
+)
+set +e
+"${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --fail-on-regression --format summary > "$OUT_DIR/matrix-summary.txt"
+DM_RC=$?
+set -e
+if [ "$DM_RC" -ne 0 ] && [ "$DM_RC" -ne 3 ]; then
+  echo "suite_audit: unexpected diff-matrix exit code $DM_RC" >&2
+  exit "$DM_RC"
+fi
+"${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format json  > "$OUT_DIR/matrix.json"
+"${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format md    > "$OUT_DIR/matrix.md"
+"${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format svg   > "$OUT_DIR/matrix.svg"
+"${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format sarif > "$OUT_DIR/matrix.sarif"
+"${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format junit > "$OUT_DIR/matrix.junit.xml"
+
+# Independently validate generated matrix JSON, SARIF 2.1.0, SVG, and JUnit XML schemas
+python3 - "$OUT_DIR" <<'PYEOF'
+import json, sys, xml.etree.ElementTree as ET
+from pathlib import Path
+
+d = Path(sys.argv[1])
+mj = json.loads((d / "matrix.json").read_text(encoding="utf-8"))
+assert mj["schema"] == "blood-hunt-diff-matrix/v1"
+assert mj["coverage"] == "full" and mj["domains_reported"] == 6 and mj["domains_missing"] == 0
+ms = json.loads((d / "matrix.sarif").read_text(encoding="utf-8"))
+assert ms["version"] == "2.1.0" and len(ms["runs"][0]["tool"]["driver"]["rules"]) == 3
+svg_txt = (d / "matrix.svg").read_text(encoding="utf-8")
+assert "<script" not in svg_txt.lower()
+assert ET.fromstring(svg_txt).tag.endswith("svg")
+jt = ET.fromstring((d / "matrix.junit.xml").read_text(encoding="utf-8"))
+assert jt.tag == "testsuites" and jt.attrib["tests"] == "6"
+print(f"suite_audit: verified 6/6 matrix gate={mj['gate_verdict']} score={mj['composite_score']}/1000")
+PYEOF
+
 cat "$OUT_DIR/summary.txt"
+cat "$OUT_DIR/matrix-summary.txt"

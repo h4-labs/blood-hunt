@@ -16,7 +16,9 @@ pub struct DomainDiffEntry {
     pub head_ref: str
     pub sha256: str
     pub present: bool
+    pub claimed_verdict: str
     pub verdict: str
+    pub verdict_overridden: bool
     pub gate_state: str
     pub regression_score: u64
     pub introduced_count: u64
@@ -138,7 +140,9 @@ fn dm_empty_entry(domain: str, label: str, tool: str) -> DomainDiffEntry {
         head_ref: ""
         sha256: ""
         present: false
+        claimed_verdict: ""
         verdict: "missing"
+        verdict_overridden: false
         gate_state: "missing"
         regression_score: 0u64
         introduced_count: 0u64
@@ -151,18 +155,20 @@ fn dm_empty_entry(domain: str, label: str, tool: str) -> DomainDiffEntry {
 
 // Recompute authoritative verdict and gate_state from numeric counts so forged
 // "verdict":"remediated" JSON cannot bypass the release gate when regressions exist.
-fn dm_normalize_verdict(claimed: str, intro: u64, fixed: u64, persisted: u64, score: u64) -> (str, str) {
+// Third tuple element is true when a safe/improved claim was overridden to regressed.
+fn dm_normalize_verdict(claimed: str, intro: u64, fixed: u64, persisted: u64, score: u64) -> (str, str, bool) {
     let cl = std.text.ascii_lower_str(claimed.trim().clone())
     if intro > 0u64 || score > 0u64 || cl == "regressed" || cl == "mixed" {
         let v = if fixed > 0u64 || cl == "mixed" { "mixed" } else { "regressed" }
-        return (v, "regressed")
+        let overridden = cl == "remediated" || cl == "improved" || cl == "clear" || cl == "unchanged"
+        return (v, "regressed", overridden)
     }
     if fixed > 0u64 || cl == "remediated" || cl == "improved" {
         let v = if persisted == 0u64 || cl == "remediated" { "remediated" } else { "improved" }
-        return (v, "improved")
+        return (v, "improved", false)
     }
     let v = if persisted == 0u64 { "clear" } else { "unchanged" }
-    (v, "clear")
+    (v, "clear", false)
 }
 
 fn dm_flow_highlights(root: std.json.Cursor, arr_name: str, is_taint: bool) -> (u64, u64, u64, Vec<str>) {
@@ -231,7 +237,8 @@ fn dm_parse_entry(raw: [u8], source_name: str) -> Result<DomainDiffEntry, str> {
         let pers = if r_pers > counted.2 { r_pers } else { counted.2 }
         let score = dm_clamp_score(dm_u64(root, "regression_score"))
         if intro > 0u64 && score == 0u64 { score = dm_clamp_score(intro * 200u64) }
-        let norm = dm_normalize_verdict(dm_str(root, "verdict"), intro, fixed, pers, score)
+        let claimed = dm_str(root, "verdict")
+        let norm = dm_normalize_verdict(claimed.clone(), intro, fixed, pers, score)
         let sa = dm_u64(root, "funcs_swept_a")
         let sb = dm_u64(root, "funcs_swept_b")
         let extra = if sa > 0u64 || sb > 0u64 { "swept ${sa}->${sb} fn" } else { "" }
@@ -239,7 +246,8 @@ fn dm_parse_entry(raw: [u8], source_name: str) -> Result<DomainDiffEntry, str> {
             domain: "binary-taint", label: "Binary Taint", tool: "bloodray",
             schema: schema, source_file: source_name.clone(),
             base_ref: dm_str(root, "path_a"), head_ref: dm_str(root, "path_b"),
-            sha256: digest, present: true, verdict: norm.0, gate_state: norm.1,
+            sha256: digest, present: true, claimed_verdict: claimed,
+            verdict: norm.0, verdict_overridden: norm.2, gate_state: norm.1,
             regression_score: score, introduced_count: intro, fixed_count: fixed, persisted_count: pers,
             extra_metric: extra, highlights: counted.3
         })
@@ -272,7 +280,8 @@ fn dm_parse_entry(raw: [u8], source_name: str) -> Result<DomainDiffEntry, str> {
             domain: "supply-chain", label: "Supply Chain", tool: "blood-sbom",
             schema: "blood-sbom-diff/v1", source_file: source_name.clone(),
             base_ref: dm_str(root, "base"), head_ref: dm_str(root, "head"),
-            sha256: digest, present: true, verdict: norm.0, gate_state: norm.1,
+            sha256: digest, present: true, claimed_verdict: "",
+            verdict: norm.0, verdict_overridden: norm.2, gate_state: norm.1,
             regression_score: score, introduced_count: intro, fixed_count: fixed, persisted_count: 0u64,
             extra_metric: "caps +${net_caps} ffi +${new_ffi.len()}", highlights: hl
         })
@@ -289,12 +298,14 @@ fn dm_parse_entry(raw: [u8], source_name: str) -> Result<DomainDiffEntry, str> {
         let pers = if r_pers > counted.2 { r_pers } else { counted.2 }
         let score = dm_clamp_score(dm_u64(root, "regression_score"))
         if intro > 0u64 && score == 0u64 { score = dm_clamp_score(intro * 150u64) }
-        let norm = dm_normalize_verdict(dm_str(root, "verdict"), intro, fixed, pers, score)
+        let claimed = dm_str(root, "verdict")
+        let norm = dm_normalize_verdict(claimed.clone(), intro, fixed, pers, score)
         return .Ok(DomainDiffEntry {
             domain: "endpoint-evtx", label: "Endpoint EVTX", tool: "blood-evtx",
             schema: schema, source_file: source_name.clone(),
             base_ref: dm_str(root, "base"), head_ref: dm_str(root, "head"),
-            sha256: digest, present: true, verdict: norm.0, gate_state: norm.1,
+            sha256: digest, present: true, claimed_verdict: claimed,
+            verdict: norm.0, verdict_overridden: norm.2, gate_state: norm.1,
             regression_score: score, introduced_count: intro, fixed_count: fixed, persisted_count: pers,
             extra_metric: "", highlights: counted.3
         })
@@ -312,12 +323,14 @@ fn dm_parse_entry(raw: [u8], source_name: str) -> Result<DomainDiffEntry, str> {
         let pers = if r_pers > counted.2 { r_pers } else { counted.2 }
         let score = dm_clamp_score(dm_u64(root, "regression_score"))
         if intro > 0u64 && score == 0u64 { score = dm_clamp_score(intro * 150u64) }
-        let norm = dm_normalize_verdict(dm_str(root, "verdict"), intro, fixed, pers, score)
+        let claimed = dm_str(root, "verdict")
+        let norm = dm_normalize_verdict(claimed.clone(), intro, fixed, pers, score)
         return .Ok(DomainDiffEntry {
             domain: "network-pcap", label: "Network PCAP", tool: "blood-pcap",
             schema: schema, source_file: source_name.clone(),
             base_ref: dm_str(root, "base"), head_ref: dm_str(root, "head"),
-            sha256: digest, present: true, verdict: norm.0, gate_state: norm.1,
+            sha256: digest, present: true, claimed_verdict: claimed,
+            verdict: norm.0, verdict_overridden: norm.2, gate_state: norm.1,
             regression_score: score, introduced_count: intro, fixed_count: fixed, persisted_count: pers,
             extra_metric: "JA4 +${new_ja4}", highlights: counted.3
         })
@@ -342,7 +355,8 @@ fn dm_parse_entry(raw: [u8], source_name: str) -> Result<DomainDiffEntry, str> {
             score = dm_clamp_score(synth)
         }
         let eff_intro = if intro == 0u64 && (rwx_reg || ent_reg) { 1u64 } else { intro }
-        let norm = dm_normalize_verdict(dm_str(root, "verdict"), eff_intro, fixed, pers, score)
+        let claimed = dm_str(root, "verdict")
+        let norm = dm_normalize_verdict(claimed.clone(), eff_intro, fixed, pers, score)
         let extra = if rwx.0 && hi_ent.0 {
             "RWX ${rwx.1}->${rwx.2} ENT ${hi_ent.1}->${hi_ent.2}"
         } else if rwx.0 {
@@ -352,7 +366,8 @@ fn dm_parse_entry(raw: [u8], source_name: str) -> Result<DomainDiffEntry, str> {
             domain: "malware-yara", label: "Malware YARA", tool: "blood-yara",
             schema: schema, source_file: source_name.clone(),
             base_ref: dm_str(root, "base"), head_ref: dm_str(root, "head"),
-            sha256: digest, present: true, verdict: norm.0, gate_state: norm.1,
+            sha256: digest, present: true, claimed_verdict: claimed,
+            verdict: norm.0, verdict_overridden: norm.2, gate_state: norm.1,
             regression_score: score, introduced_count: eff_intro, fixed_count: fixed, persisted_count: pers,
             extra_metric: extra, highlights: counted.3
         })
@@ -464,12 +479,14 @@ fn dm_parse_entry(raw: [u8], source_name: str) -> Result<DomainDiffEntry, str> {
             let synth = auth_dg * 250u64 + ipc_cnt * 200u64 + wm_cnt * 180u64 + crypto_v.len() * 150u64 + perms_v.len() * 100u64 + new_cnt * 150u64
             score = dm_clamp_score(if synth > 0u64 { synth } else { intro * 150u64 })
         }
-        let norm = dm_normalize_verdict(dm_str(root, "verdict"), intro, fixed, 0u64, score)
+        let claimed = dm_str(root, "verdict")
+        let norm = dm_normalize_verdict(claimed.clone(), intro, fixed, 0u64, score)
         return .Ok(DomainDiffEntry {
             domain: "bundle-asar", label: "Bundle JS/ASAR", tool: "bundletrace",
             schema: schema, source_file: source_name.clone(),
             base_ref: dm_str(root, "before_target"), head_ref: dm_str(root, "after_target"),
-            sha256: digest, present: true, verdict: norm.0, gate_state: norm.1,
+            sha256: digest, present: true, claimed_verdict: claimed,
+            verdict: norm.0, verdict_overridden: norm.2, gate_state: norm.1,
             regression_score: score, introduced_count: intro, fixed_count: fixed, persisted_count: 0u64,
             extra_metric: "AUTH+${auth_dg} IPC+${ipc_cnt} MCP+${wm_cnt}", highlights: hl
         })
@@ -500,7 +517,8 @@ fn dm_parse_entry(raw: [u8], source_name: str) -> Result<DomainDiffEntry, str> {
             .None => {}
         }
         let score = dm_clamp_score(dm_u64(root, "regression_score"))
-        let norm = dm_normalize_verdict(dm_str(root, "verdict"), intro, fixed, pers, score)
+        let claimed = dm_str(root, "verdict")
+        let norm = dm_normalize_verdict(claimed.clone(), intro, fixed, pers, score)
         let extra = if kc_status.len() > 0u64 { "chain ${kc_status} (${b_hops}->${c_hops})" } else { "" }
         let hl: Vec<str> = []
         if intro > 0u64 { hl.push("+ ${intro} graph node(s)/edge(s)") }
@@ -509,7 +527,8 @@ fn dm_parse_entry(raw: [u8], source_name: str) -> Result<DomainDiffEntry, str> {
             domain: "attack-graph", label: "Attack Graph", tool: "blood-hunt",
             schema: schema, source_file: source_name.clone(),
             base_ref: "", head_ref: "",
-            sha256: digest, present: true, verdict: norm.0, gate_state: norm.1,
+            sha256: digest, present: true, claimed_verdict: claimed,
+            verdict: norm.0, verdict_overridden: norm.2, gate_state: norm.1,
             regression_score: score, introduced_count: intro, fixed_count: fixed, persisted_count: pers,
             extra_metric: extra, highlights: hl
         })
@@ -544,6 +563,8 @@ fn dm_merge_entry(old: DomainDiffEntry, inc: DomainDiffEntry) -> DomainDiffEntry
         "unchanged"
     }
     let norm = dm_normalize_verdict(claimed, intro, fixed, pers, score)
+    let overridden = old.verdict_overridden || inc.verdict_overridden || norm.2
+    let claimed_out = if old.verdict_overridden { old.claimed_verdict.clone() } else if inc.verdict_overridden { inc.claimed_verdict.clone() } else { dm_pick(inc.claimed_verdict, old.claimed_verdict) }
     let hl: Vec<str> = []
     for h in old.highlights { if hl.len() < 3u64 { hl.push(h.clone()) } }
     for h in inc.highlights { if hl.len() < 3u64 { hl.push(h.clone()) } }
@@ -554,7 +575,8 @@ fn dm_merge_entry(old: DomainDiffEntry, inc: DomainDiffEntry) -> DomainDiffEntry
         source_file: "${old.source_file},${inc.source_file}",
         base_ref: dm_pick(old.base_ref, inc.base_ref),
         head_ref: dm_pick(old.head_ref, inc.head_ref),
-        sha256: h_pair, present: true, verdict: norm.0, gate_state: norm.1,
+        sha256: h_pair, present: true, claimed_verdict: claimed_out,
+        verdict: norm.0, verdict_overridden: overridden, gate_state: norm.1,
         regression_score: score, introduced_count: intro, fixed_count: fixed, persisted_count: pers,
         extra_metric: dm_pick(inc.extra_metric, old.extra_metric), highlights: hl
     }
@@ -730,9 +752,11 @@ fn dm_push_entry_json(mut out: std.bytes.Bytes, e: DomainDiffEntry) {
     push_json_str(mut out, e.base_ref)
     out.push_str(",\"head\":")
     push_json_str(mut out, e.head_ref)
-    out.push_str(",\"present\":${e.present},\"verdict\":")
+    out.push_str(",\"present\":${e.present},\"claimed_verdict\":")
+    push_json_str(mut out, e.claimed_verdict)
+    out.push_str(",\"verdict\":")
     push_json_str(mut out, e.verdict)
-    out.push_str(",\"gate_state\":")
+    out.push_str(",\"verdict_overridden\":${e.verdict_overridden},\"gate_state\":")
     push_json_str(mut out, e.gate_state)
     out.push_str(",\"regression_score\":${e.regression_score},\"introduced_count\":${e.introduced_count},\"fixed_count\":${e.fixed_count},\"persisted_count\":${e.persisted_count},\"extra_metric\":")
     push_json_str(mut out, e.extra_metric)
@@ -752,11 +776,13 @@ pub fn emit_diff_matrix_summary(m: DiffMatrixReport) -> str {
     out.push_str("Totals: +${m.total_introduced} introduced, -${m.total_fixed} fixed, =${m.total_persisted} persisted | regressed=${m.domains_regressed} improved=${m.domains_improved} clear=${m.domains_clear} missing=${m.domains_missing}\n")
     for d in m.domains {
         let ex = if d.extra_metric.len() > 0u64 { " [${d.extra_metric}]" } else { "" }
-        out.push_str("  - ${d.label} (${d.tool}): verdict=${d.verdict} score=${d.regression_score}/1000 +${d.introduced_count} -${d.fixed_count} =${d.persisted_count}${ex}\n")
+        let tm = if d.verdict_overridden { " [TAMPERED: claimed=${d.claimed_verdict}]" } else { "" }
+        out.push_str("  - ${d.label} (${d.tool}): verdict=${d.verdict} score=${d.regression_score}/1000 +${d.introduced_count} -${d.fixed_count} =${d.persisted_count}${ex}${tm}\n")
     }
     for d in m.extra_domains {
         let ex = if d.extra_metric.len() > 0u64 { " [${d.extra_metric}]" } else { "" }
-        out.push_str("  - ${d.label} (${d.tool}): verdict=${d.verdict} score=${d.regression_score}/1000 +${d.introduced_count} -${d.fixed_count} =${d.persisted_count}${ex}\n")
+        let tm = if d.verdict_overridden { " [TAMPERED: claimed=${d.claimed_verdict}]" } else { "" }
+        out.push_str("  - ${d.label} (${d.tool}): verdict=${d.verdict} score=${d.regression_score}/1000 +${d.introduced_count} -${d.fixed_count} =${d.persisted_count}${ex}${tm}\n")
     }
     if m.bundle_sha256.len() > 0u64 {
         out.push_str("Matrix SHA-256 (integrity digest): ${m.bundle_sha256}\n")
@@ -771,11 +797,13 @@ pub fn emit_diff_matrix_md(m: DiffMatrixReport) -> str {
     out.push_str("| --- | --- | --- | ---: | ---: | ---: | ---: | --- |\n")
     for d in m.domains {
         let tel = if d.extra_metric.len() > 0u64 { d.extra_metric } else { "-" }
-        out.push_str("| ${d.label} | `${d.tool}` | `${d.verdict}` | ${d.regression_score} | ${d.introduced_count} | ${d.fixed_count} | ${d.persisted_count} | ${tel} |\n")
+        let v_disp = if d.verdict_overridden { "`${d.verdict}` (claimed `${d.claimed_verdict}`)" } else { "`${d.verdict}`" }
+        out.push_str("| ${d.label} | `${d.tool}` | ${v_disp} | ${d.regression_score} | ${d.introduced_count} | ${d.fixed_count} | ${d.persisted_count} | ${tel} |\n")
     }
     for d in m.extra_domains {
         let tel = if d.extra_metric.len() > 0u64 { d.extra_metric } else { "-" }
-        out.push_str("| ${d.label} | `${d.tool}` | `${d.verdict}` | ${d.regression_score} | ${d.introduced_count} | ${d.fixed_count} | ${d.persisted_count} | ${tel} |\n")
+        let v_disp = if d.verdict_overridden { "`${d.verdict}` (claimed `${d.claimed_verdict}`)" } else { "`${d.verdict}`" }
+        out.push_str("| ${d.label} | `${d.tool}` | ${v_disp} | ${d.regression_score} | ${d.introduced_count} | ${d.fixed_count} | ${d.persisted_count} | ${tel} |\n")
     }
     if m.bundle_sha256.len() > 0u64 {
         out.push_str("\n- **Matrix SHA-256 (integrity digest):** `${m.bundle_sha256}`\n")
@@ -894,15 +922,186 @@ pub fn emit_diff_matrix_svg(m: DiffMatrixReport) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
+fn dm_push_sarif_result(mut out: std.bytes.Bytes, mut first: bool, rule_id: str, level: str, msg: str, d: DomainDiffEntry, gate_verdict: str) {
+    if !first { out.push_byte(44u8) }
+    first = false
+    out.push_str("{\"ruleId\":")
+    push_json_str(mut out, rule_id)
+    out.push_str(",\"level\":")
+    push_json_str(mut out, level)
+    out.push_str(",\"message\":{\"text\":")
+    push_json_str(mut out, msg)
+    out.push_str("}")
+    if d.source_file.len() > 0u64 {
+        out.push_str(",\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":")
+        push_json_str(mut out, d.source_file)
+        out.push_str("}}}]")
+    }
+    if d.sha256.len() > 0u64 {
+        out.push_str(",\"partialFingerprints\":{\"primaryLocationLineHash\":")
+        push_json_str(mut out, d.sha256)
+        out.push_str("}")
+    }
+    out.push_str(",\"properties\":{\"domain\":")
+    push_json_str(mut out, d.domain)
+    out.push_str(",\"tool\":")
+    push_json_str(mut out, d.tool)
+    out.push_str(",\"schema\":")
+    push_json_str(mut out, d.schema)
+    out.push_str(",\"verdict\":")
+    push_json_str(mut out, d.verdict)
+    out.push_str(",\"claimed_verdict\":")
+    push_json_str(mut out, d.claimed_verdict)
+    out.push_str(",\"verdict_overridden\":${d.verdict_overridden},\"gate_verdict\":")
+    push_json_str(mut out, gate_verdict)
+    out.push_str(",\"regression_score\":${d.regression_score},\"introduced_count\":${d.introduced_count},\"fixed_count\":${d.fixed_count},\"persisted_count\":${d.persisted_count},\"extra_metric\":")
+    push_json_str(mut out, d.extra_metric)
+    out.push_str(",\"sha256\":")
+    push_json_str(mut out, d.sha256)
+    out.push_str("}}")
+}
+
+/// Emits OASIS SARIF 2.1.0 for the 6-domain release gate matrix (Code Scanning PR gates).
+pub fn emit_diff_matrix_sarif(m: DiffMatrixReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("{\"$$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"blood-hunt\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"informationUri\":\"https://github.com/h4-labs/blood-hunt\",\"rules\":[")
+    out.push_str("{\"id\":\"DM-REGRESSED\",\"name\":\"DomainRegression\",\"shortDescription\":{\"text\":\"Security gate regression detected in differential domain\"},\"defaultConfiguration\":{\"level\":\"error\"},\"properties\":{\"tags\":[\"security\",\"differential-gate\",\"regression\"]}},")
+    out.push_str("{\"id\":\"DM-MISSING-REQUIRED\",\"name\":\"MissingRequiredDomain\",\"shortDescription\":{\"text\":\"Required security differential domain was not supplied\"},\"defaultConfiguration\":{\"level\":\"error\"},\"properties\":{\"tags\":[\"security\",\"differential-gate\",\"coverage\"]}},")
+    out.push_str("{\"id\":\"DM-VERDICT-TAMPERED\",\"name\":\"VerdictOverride\",\"shortDescription\":{\"text\":\"Reported verdict conflicted with recomputed evidence counts\"},\"defaultConfiguration\":{\"level\":\"warning\"},\"properties\":{\"tags\":[\"security\",\"differential-gate\",\"anti-forgery\"]}}")
+    out.push_str("]}},\"properties\":{\"schema\":\"blood-hunt-diff-matrix/v1\",\"gate_verdict\":")
+    push_json_str(mut out, m.gate_verdict)
+    out.push_str(",\"coverage\":")
+    push_json_str(mut out, m.coverage)
+    out.push_str(",\"require_all\":${m.require_all},\"domains_reported\":${m.domains_reported},\"domains_missing\":${m.domains_missing},\"domains_regressed\":${m.domains_regressed},\"domains_improved\":${m.domains_improved},\"domains_clear\":${m.domains_clear},\"total_introduced\":${m.total_introduced},\"total_fixed\":${m.total_fixed},\"total_persisted\":${m.total_persisted},\"max_score\":${m.max_score},\"composite_score\":${m.composite_score},\"bundle_sha256\":")
+    push_json_str(mut out, m.bundle_sha256)
+    out.push_str("},\"results\":[")
+    let first = true
+    for d in m.domains {
+        if !d.present {
+            if m.require_all {
+                dm_push_sarif_result(mut out, mut first, "DM-MISSING-REQUIRED", "error", "Required domain ${d.label} (${d.tool}) missing from diff-matrix", d, m.gate_verdict)
+            }
+            continue
+        }
+        if d.gate_state == "regressed" {
+            let hl_s = if d.highlights.len() > 0u64 { " | ${std.text.join(d.highlights, "; ")}" } else { "" }
+            let ex_s = if d.extra_metric.len() > 0u64 { " [${d.extra_metric}]" } else { "" }
+            dm_push_sarif_result(mut out, mut first, "DM-REGRESSED", "error", "${d.label} (${d.tool}) ${d.verdict}: score=${d.regression_score}/1000 (+${d.introduced_count} intro, -${d.fixed_count} fixed, =${d.persisted_count} kept)${ex_s}${hl_s}", d, m.gate_verdict)
+        }
+        if d.verdict_overridden {
+            dm_push_sarif_result(mut out, mut first, "DM-VERDICT-TAMPERED", "warning", "${d.label} (${d.tool}) claimed verdict '${d.claimed_verdict}' overridden to '${d.verdict}' from recomputed evidence counts", d, m.gate_verdict)
+        }
+    }
+    for d in m.extra_domains {
+        if d.gate_state == "regressed" {
+            let hl_s = if d.highlights.len() > 0u64 { " | ${std.text.join(d.highlights, "; ")}" } else { "" }
+            let ex_s = if d.extra_metric.len() > 0u64 { " [${d.extra_metric}]" } else { "" }
+            dm_push_sarif_result(mut out, mut first, "DM-REGRESSED", "error", "${d.label} (${d.tool}) ${d.verdict}: score=${d.regression_score}/1000 (+${d.introduced_count} intro, -${d.fixed_count} fixed, =${d.persisted_count} kept)${ex_s}${hl_s}", d, m.gate_verdict)
+        }
+        if d.verdict_overridden {
+            dm_push_sarif_result(mut out, mut first, "DM-VERDICT-TAMPERED", "warning", "${d.label} (${d.tool}) claimed verdict '${d.claimed_verdict}' overridden to '${d.verdict}' from recomputed evidence counts", d, m.gate_verdict)
+        }
+    }
+    out.push_str("]}]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn dm_push_junit_case(mut out: std.bytes.Bytes, d: DomainDiffEntry, require_all: bool) {
+    let cls = "blood-hunt.diff-matrix.${xml_escape(d.domain)}"
+    let nm = "${xml_escape(d.tool)} (${xml_escape(d.label)})"
+    if !d.present {
+        if require_all {
+            out.push_str("    <testcase classname=\"${cls}\" name=\"${nm}\">\n")
+            out.push_str("      <failure type=\"missing_required\" message=\"Required domain ${xml_escape(d.domain)} missing\">Supply a differential JSON report from ${xml_escape(d.tool)} to satisfy --require-all.</failure>\n")
+            out.push_str("    </testcase>\n")
+        } else {
+            out.push_str("    <testcase classname=\"${cls}\" name=\"${nm}\">\n")
+            out.push_str("      <skipped message=\"No differential JSON supplied for ${xml_escape(d.domain)}\"/>\n")
+            out.push_str("    </testcase>\n")
+        }
+        return
+    }
+    if d.gate_state == "regressed" {
+        let ftype = if d.verdict_overridden { "verdict_tampered" } else { d.verdict }
+        let msg = "${d.label} (${d.tool}): verdict=${d.verdict} score=${d.regression_score}/1000 (+${d.introduced_count} intro, -${d.fixed_count} fixed, =${d.persisted_count} kept)"
+        out.push_str("    <testcase classname=\"${cls}\" name=\"${nm}\">\n")
+        out.push_str("      <failure type=\"${xml_escape(ftype)}\" message=\"${xml_escape(msg)}\">")
+        if d.verdict_overridden {
+            out.push_str("Claimed verdict '${xml_escape(d.claimed_verdict)}' overridden to '${xml_escape(d.verdict)}' from recomputed evidence counts.\n")
+        }
+        if d.extra_metric.len() > 0u64 {
+            out.push_str("Telemetry: ${xml_escape(d.extra_metric)}\n")
+        }
+        for hl in d.highlights {
+            out.push_str("${xml_escape(hl)}\n")
+        }
+        if d.source_file.len() > 0u64 {
+            out.push_str("Source: ${xml_escape(d.source_file)}\n")
+        }
+        out.push_str("SHA-256: ${xml_escape(d.sha256)}")
+        out.push_str("</failure>\n")
+        out.push_str("    </testcase>\n")
+        return
+    }
+    out.push_str("    <testcase classname=\"${cls}\" name=\"${nm}\"/>\n")
+}
+
+/// Emits strict XML-escaped JUnit XML for the 6-domain release gate matrix.
+pub fn emit_diff_matrix_junit(m: DiffMatrixReport) -> str {
+    let tests: u64 = m.domains.len() + m.extra_domains.len()
+    let failures: u64 = 0u64
+    let skipped: u64 = 0u64
+    for d in m.domains {
+        if !d.present {
+            if m.require_all { failures += 1u64 } else { skipped += 1u64 }
+        } else if d.gate_state == "regressed" {
+            failures += 1u64
+        }
+    }
+    for d in m.extra_domains {
+        if d.present && d.gate_state == "regressed" { failures += 1u64 }
+    }
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    out.push_str("<testsuites name=\"blood-hunt-diff-matrix\" tests=\"${tests}\" failures=\"${failures}\" errors=\"0\" skipped=\"${skipped}\">\n")
+    out.push_str("  <testsuite name=\"blood-hunt-diff-matrix-v${xml_escape(VERSION)}\" tests=\"${tests}\" failures=\"${failures}\" errors=\"0\" skipped=\"${skipped}\">\n")
+    out.push_str("    <properties>\n")
+    out.push_str("      <property name=\"gate_verdict\" value=\"${xml_escape(m.gate_verdict)}\"/>\n")
+    out.push_str("      <property name=\"coverage\" value=\"${xml_escape(m.coverage)}\"/>\n")
+    out.push_str("      <property name=\"require_all\" value=\"${m.require_all}\"/>\n")
+    out.push_str("      <property name=\"domains_reported\" value=\"${m.domains_reported}\"/>\n")
+    out.push_str("      <property name=\"domains_missing\" value=\"${m.domains_missing}\"/>\n")
+    out.push_str("      <property name=\"domains_regressed\" value=\"${m.domains_regressed}\"/>\n")
+    out.push_str("      <property name=\"domains_improved\" value=\"${m.domains_improved}\"/>\n")
+    out.push_str("      <property name=\"domains_clear\" value=\"${m.domains_clear}\"/>\n")
+    out.push_str("      <property name=\"total_introduced\" value=\"${m.total_introduced}\"/>\n")
+    out.push_str("      <property name=\"total_fixed\" value=\"${m.total_fixed}\"/>\n")
+    out.push_str("      <property name=\"total_persisted\" value=\"${m.total_persisted}\"/>\n")
+    out.push_str("      <property name=\"max_score\" value=\"${m.max_score}\"/>\n")
+    out.push_str("      <property name=\"composite_score\" value=\"${m.composite_score}\"/>\n")
+    if m.bundle_sha256.len() > 0u64 {
+        out.push_str("      <property name=\"bundle_sha256\" value=\"${xml_escape(m.bundle_sha256)}\"/>\n")
+    }
+    out.push_str("    </properties>\n")
+    for d in m.domains { dm_push_junit_case(mut out, d, m.require_all) }
+    for d in m.extra_domains { dm_push_junit_case(mut out, d, m.require_all) }
+    out.push_str("  </testsuite>\n</testsuites>\n")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
 pub fn render_diff_matrix(m: DiffMatrixReport, fmt: str) -> Result<str, str> {
     match std.text.ascii_lower_str(fmt.trim().clone()) {
         "json" => .Ok(emit_diff_matrix_json(m))
         "svg" => .Ok(emit_diff_matrix_svg(m))
+        "sarif" => .Ok(emit_diff_matrix_sarif(m))
+        "junit" => .Ok(emit_diff_matrix_junit(m))
         "md" => .Ok(emit_diff_matrix_md(m))
         "markdown" => .Ok(emit_diff_matrix_md(m))
         "summary" => .Ok(emit_diff_matrix_summary(m))
         "text" => .Ok(emit_diff_matrix_summary(m))
-        _ => .Err("unsupported diff-matrix format '$fmt' (expected summary|json|md|svg)")
+        _ => .Err("unsupported diff-matrix format '$fmt' (expected summary|json|md|svg|sarif|junit)")
     }
 }
 

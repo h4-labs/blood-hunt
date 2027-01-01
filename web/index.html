@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:;">
-<title>blood-hunt v2.5.0 — Offline Zero-Authority Incident Studio</title>
+<title>blood-hunt v2.6.0 — Offline Zero-Authority Incident Studio</title>
 <style>
   :root { --bg:#0d1117; --panel:#161b22; --panel2:#1c2128; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --ok:#3fb950; --blue:#58a6ff; --red:#ff7b72; --amber:#f0883e; --yellow:#d29922; }
   * { box-sizing:border-box; }
@@ -52,7 +52,7 @@
 </head>
 <body>
 <header>
-  <div class="brand">blood-hunt <span class="badge accent">v2.5.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
+  <div class="brand">blood-hunt <span class="badge accent">v2.6.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
   <div><span class="badge">35 HUNT-CORR rules</span> <span class="badge">0 WASM imports</span> <span class="badge">caps: [] core</span> <span class="badge">Tarjan + Diff + 6-Domain Gate</span></div>
 </header>
 <main>
@@ -147,12 +147,14 @@
         <button class="btn hidden" id="dlMatrixSvgBtn">Download Matrix SVG</button>
         <button class="btn hidden" id="dlMatrixJsonBtn">Download Matrix JSON</button>
         <button class="btn hidden" id="dlMatrixMdBtn">Download Matrix Markdown</button>
+        <button class="btn hidden" id="dlMatrixSarifBtn">Download Matrix SARIF</button>
+        <button class="btn hidden" id="dlMatrixJunitBtn">Download Matrix JUnit</button>
       </div>
       <div style="margin:8px 0">
         <label for="matrixIn" style="color:var(--dim);font-size:11px">Paste 0x1E-separated differential proof JSONs or a JSON array of diff reports (bloodray-taint-diff/v1, blood-sbom diff, blood-evtx-diff/v1, blood-pcap-diff/v1, blood-yara-diff/v1, bundletrace-diff/v1, blood-hunt-graph-diff/v1)</label>
         <textarea id="matrixIn" rows="8" style="width:100%;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"></textarea>
       </div>
-      <div class="status" id="matrixSummary" style="margin-bottom:8px">Click Load 5-Domain Gate Demo to verify all 5 tools locally inside <code>blood-hunt.wasm</code> (<code>0</code> imports).</div>
+      <div class="status" id="matrixSummary" style="margin-bottom:8px">Click Load 6-Domain Gate Demo to verify all 6 tools locally inside <code>blood-hunt.wasm</code> (<code>0</code> imports).</div>
       <div class="graph-wrap" id="matrixSvgBox"></div>
     </section>
     <section id="tab-exports" class="hidden">
@@ -173,7 +175,7 @@
       <pre class="out" id="exportOut">Select an export format above.</pre>
     </section>
   </div>
-  <footer>blood-hunt v2.5.0 — Pure Blood <code>0.0.30</code> (<code>deps: []</code>, <code>caps: []</code> core; 0-import <code>wasm32</code>). Strict CSP, zero external requests.</footer>
+  <footer>blood-hunt v2.6.0 — Pure Blood <code>0.0.30</code> (<code>deps: []</code>, <code>caps: []</code> core; 0-import <code>wasm32</code>). Strict CSP, zero external requests.</footer>
 </main>
 <script>
 (() => {
@@ -275,7 +277,7 @@
     });
   }
 
-  let lastDiffSvg = "", lastDiffJson = "", lastDiffMd = "", lastMatrixSvg = "", lastMatrixJson = "", lastMatrixMd = "";
+  let lastDiffSvg = "", lastDiffJson = "", lastDiffMd = "", lastMatrixSvg = "", lastMatrixJson = "", lastMatrixMd = "", lastMatrixSarif = "", lastMatrixJunit = "";
 
   function mountSvg(container, svgText) {
     container.textContent = "";
@@ -542,18 +544,22 @@
     let bundle = "";
     try { bundle = normalizeMatrixBundle($("matrixIn").value); }
     catch (e) { $("matrixSummary").textContent = `Invalid JSON array: ${e.message}`; return; }
-    if (!bundle) { $("matrixSummary").textContent = "Paste differential JSONs or click Load 5-Domain Gate Demo."; return; }
+    if (!bundle) { $("matrixSummary").textContent = "Paste differential JSONs or click Load 6-Domain Gate Demo."; return; }
     const suf = $("matrixStrictChk").checked ? "-strict" : "";
     lastMatrixJson = callMatrixWasm(bundle, `json${suf}`);
     const mj = JSON.parse(lastMatrixJson);
     if (mj.error) { $("matrixSummary").textContent = `Matrix error: ${mj.error}`; return; }
     lastMatrixSvg = callMatrixWasm(bundle, `svg${suf}`);
     lastMatrixMd = callMatrixWasm(bundle, `md${suf}`);
+    lastMatrixSarif = callMatrixWasm(bundle, `sarif${suf}`);
+    lastMatrixJunit = callMatrixWasm(bundle, `junit${suf}`);
     $("matrixSummary").textContent = `GATE=${mj.gate_verdict} | coverage=${mj.domains_reported}/6 (${mj.coverage}) | composite=${mj.composite_score}/1000 | +${mj.total_introduced} intro -${mj.total_fixed} fixed =${mj.total_persisted} persisted`;
     mountSvg($("matrixSvgBox"), lastMatrixSvg);
     $("dlMatrixSvgBtn").classList.remove("hidden");
     $("dlMatrixJsonBtn").classList.remove("hidden");
     $("dlMatrixMdBtn").classList.remove("hidden");
+    $("dlMatrixSarifBtn").classList.remove("hidden");
+    $("dlMatrixJunitBtn").classList.remove("hidden");
   }
   function loadMatrixDemo() {
     const demo = [
@@ -579,6 +585,8 @@
   $("dlMatrixSvgBtn").addEventListener("click", () => dlText(lastMatrixSvg, "image/svg+xml;charset=utf-8", "blood-hunt-gate-matrix.svg"));
   $("dlMatrixJsonBtn").addEventListener("click", () => dlText(lastMatrixJson, "application/json;charset=utf-8", "blood-hunt-gate-matrix.json"));
   $("dlMatrixMdBtn").addEventListener("click", () => dlText(lastMatrixMd, "text/markdown;charset=utf-8", "blood-hunt-gate-matrix.md"));
+  $("dlMatrixSarifBtn").addEventListener("click", () => dlText(lastMatrixSarif, "application/sarif+json;charset=utf-8", "blood-hunt-gate-matrix.sarif"));
+  $("dlMatrixJunitBtn").addEventListener("click", () => dlText(lastMatrixJunit, "application/xml;charset=utf-8", "blood-hunt-gate-matrix.junit.xml"));
   $("diffDemoBtn").addEventListener("click", loadDiffDemo);
   $("diffRunBtn").addEventListener("click", runDiff);
   const dlText = (txt, mime, name) => {
