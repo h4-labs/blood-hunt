@@ -46,7 +46,7 @@ const bundle = [
 ].join("\x1e");
 const repGlobal = JSON.parse(await runCall(new TextEncoder().encode(bundle), "json"));
 assert.equal(repGlobal.schema, "blood-hunt-report/v1");
-assert.equal(repGlobal.version, "1.4.1");
+assert.equal(repGlobal.version, "1.5.0");
 assert.equal(repGlobal.bundle_sha256.length, 64);
 assert.equal(repGlobal.evidence_digests.length, 3);
 assert.ok(repGlobal.correlations.some((c) => c.rule_id === "HUNT-CORR-001"));
@@ -77,5 +77,7 @@ const tac = JSON.parse(await runCall(new TextEncoder().encode(bundle), "tactics"
 assert.equal(tac.schema, "blood-hunt-tactics/v1");
 assert.equal(tac.total_stages, 12);
 assert.ok(tac.tactic_span >= 3 && tac.entity_risks.length >= 1);
-console.log(`PASS [6/6]: HTML SVG dossier + custody + Navigator v4.5 + tactics (${tac.tactic_span}/12 stages, depth=${tac.progression_depth}) verified`);
+const junitXml = await runCall(new TextEncoder().encode(bundle), "junit");
+assert.ok(junitXml.startsWith('<?xml version="1.0"') && junitXml.includes("<testsuites") && junitXml.includes("<failure "));
+console.log(`PASS [6/6]: HTML SVG dossier + JUnit XML + custody + Navigator v4.5 + tactics (${tac.tactic_span}/12 stages, depth=${tac.progression_depth}) verified`);
 console.log("ALL WASM32 NODE RUNTIME TESTS PASSED");

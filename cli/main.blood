@@ -10,7 +10,7 @@ fn usage() needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("blood-hunt ${VERSION} - Zero-authority cross-tool DFIR/AppSec correlator (SARIF/JSON)")
     std.sys.Stdio.eprintln("")
     std.sys.Stdio.eprintln("Usage:")
-    std.sys.Stdio.eprintln("  blood-hunt correlate <FILE1> [FILE2 ...] [--scope global|entity] [--exclude-tool TOOL] [--exclude-rule RULE_ID] [--baseline PREV_JSON] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json|sarif|md|mermaid|csv|html|custody|navigator|tactics]")
+    std.sys.Stdio.eprintln("  blood-hunt correlate <FILE1> [FILE2 ...] [--scope global|entity] [--exclude-tool TOOL] [--exclude-rule RULE_ID] [--baseline PREV_JSON] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json|sarif|md|mermaid|csv|html|custody|navigator|tactics|junit]")
     std.sys.Stdio.eprintln("  blood-hunt rules [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt tags [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt explain <RULE_ID>")
@@ -46,7 +46,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     if cmd == "mcp" {
         return try { run_mcp_server()? } catch {
             std.sys.IoError { .. } => { std.sys.Stdio.eprintln("blood-hunt: I/O error in MCP server"); 1u8 }
-            std.Malformed { .. } => { std.sys.Stdio.eprintln("blood-hunt: invalid UTF-8 in MCP input"); 1u8 }
         }
     }
     if cmd == "verify-models" {

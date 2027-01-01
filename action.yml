@@ -12,13 +12,13 @@ inputs:
   version:
     description: "blood-hunt release tag to download (SHA-256 verified)"
     required: false
-    default: "v1.4.1"
+    default: "v1.5.0"
   scope:
     description: "Correlation scope: global|entity"
     required: false
     default: "entity"
   format:
-    description: "Primary output format: summary|json|sarif|md|mermaid|csv|html|custody|navigator|tactics"
+    description: "Primary output format: summary|json|sarif|md|mermaid|csv|html|custody|navigator|tactics|junit"
     required: false
     default: "sarif"
   output:
