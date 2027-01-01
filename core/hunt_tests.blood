@@ -482,3 +482,26 @@ test "v150_emit_junit_escapes_xml_and_reports_correlations" {
     assert fail_xml.contains("chain &lt;detected&gt;")
     assert fail_xml.contains("Remediation: isolate host")
 }
+
+
+test "v1.6.0 ingests SARIF 2.1.0 codeFlows and bloodray-taint/v1 witness chains" {
+    let sarif = """
+{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"bloodray-taint","rules":[{"id":"TAINT001","properties":{"tags":["security","external/cwe/cwe-78"]}}]}},"results":[{"ruleId":"TAINT001","level":"error","message":{"text":"Command execution"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"app.elf"}}}],"codeFlows":[{"threadFlows":[{"locations":[{"location":{"message":{"text":"[source] main@0x117e: ret:getenv"}}},{"location":{"message":{"text":"[sink] run_cmd@0x114d: system(arg0)"}}}]}]}]}]}]}
+"""
+    let out: Vec<HuntFinding> = []
+    let warn: Vec<str> = []
+    ingest_artifact_json(std.bytes.of_str(sarif).view_of(), "taint.sarif", mut out, mut warn)
+    assert out.len() == 1u64
+    assert out[0].message.contains("flow: [source] main@0x117e: ret:getenv -> [sink] run_cmd@0x114d: system(arg0)")
+    assert out[0].tags.contains("codeflow") && out[0].tags.contains("dataflow")
+
+    let tj = """
+{"schema":"bloodray-taint/v1","path":"svc.elf","findings":[{"rule_id":"TAINT001","cwe":"CWE-78","severity":"critical","title":"cmd exec","sink":"route_cmd3->system","source":"ret:getenv","witness":[{"func":"main","addr":"0x117e","role":"source","detail":"ret:getenv"},{"func":"route_cmd3","addr":"0x1169","role":"call","detail":"arg0 -> run_cmd"},{"func":"run_cmd","addr":"0x114d","role":"sink","detail":"system(arg0)"}]}]}
+"""
+    let out2: Vec<HuntFinding> = []
+    let warn2: Vec<str> = []
+    ingest_artifact_json(std.bytes.of_str(tj).view_of(), "svc.taint.json", mut out2, mut warn2)
+    assert out2.len() == 1u64
+    assert out2[0].tool == "bloodray" && out2[0].tags.contains("codeflow") && out2[0].tags.contains("cwe-78")
+    assert out2[0].message.contains("flow: [source] main@0x117e: ret:getenv -> [call] route_cmd3@0x1169: arg0 -> run_cmd -> [sink] run_cmd@0x114d: system(arg0)")
+}
