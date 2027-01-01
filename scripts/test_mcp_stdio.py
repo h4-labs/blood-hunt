@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end streaming stdio MCP test for blood-hunt (10 tools + live streaming + junit + error codes)."""
+"""End-to-end streaming stdio MCP test for blood-hunt (11 tools + live streaming + attack graph + junit + error codes)."""
 import json, subprocess, sys
 import xml.etree.ElementTree as ET
 
@@ -11,7 +11,7 @@ try:
     live.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 99, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}}) + "\n")
     live.stdin.flush()
     first = json.loads(live.stdout.readline())
-    assert first["id"] == 99 and first["result"]["serverInfo"]["version"] == "1.7.0", first
+    assert first["id"] == 99 and first["result"]["serverInfo"]["version"] == "2.0.0", first
     live.stdin.close()
     assert live.wait(timeout=10) == 0
 finally:
@@ -33,6 +33,8 @@ reqs = [
     {"jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": {"name": "hunt_navigator", "arguments": {"paths": PATHS, "scope": "entity"}}},
     {"jsonrpc": "2.0", "id": 15, "method": "tools/call", "params": {"name": "hunt_tactics", "arguments": {"paths": PATHS, "scope": "entity"}}},
     {"jsonrpc": "2.0", "id": 16, "method": "tools/call", "params": {"name": "hunt_correlate", "arguments": {"paths": PATHS, "format": "junit", "scope": "global"}}},
+    {"jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": {"name": "hunt_attack_graph", "arguments": {"paths": PATHS, "scope": "entity", "format": "json"}}},
+    {"jsonrpc": "2.0", "id": 18, "method": "tools/call", "params": {"name": "hunt_attack_graph", "arguments": {"paths": PATHS, "scope": "entity", "format": "svg"}}},
     {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "hunt_nope", "arguments": {}}},
     {"jsonrpc": "2.0", "id": 11, "method": "nope/method"},
     {"jsonrpc": "2.0", "id": 12},
@@ -41,11 +43,11 @@ payload = "\n".join(json.dumps(r) for r in reqs) + "\n{bad json\n"
 proc = subprocess.run([BIN, "mcp"], input=payload, text=True, capture_output=True, check=True)
 msgs = [json.loads(ln) for ln in proc.stdout.splitlines() if ln.strip()]
 by_id = {m.get("id"): m for m in msgs}
-assert len(msgs) == 17
+assert len(msgs) == 19
 assert by_id[1]["result"]["protocolVersion"] == "2026-07-28"
 assert by_id[1]["result"]["serverInfo"]["name"] == "blood-hunt"
-assert by_id[1]["result"]["serverInfo"]["version"] == "1.7.0"
-assert len(by_id[2]["result"]["tools"]) == 10
+assert by_id[1]["result"]["serverInfo"]["version"] == "2.0.0"
+assert len(by_id[2]["result"]["tools"]) == 11
 sarif = json.loads(by_id[3]["result"]["content"][0]["text"])
 assert sarif["version"] == "2.1.0" and len(sarif["runs"][0]["results"]) >= 1
 assert "Scope: entity" in by_id[4]["result"]["content"][0]["text"]
@@ -53,7 +55,7 @@ assert len(json.loads(by_id[5]["result"]["content"][0]["text"])["rules"]) == 30
 assert len(json.loads(by_id[6]["result"]["content"][0]["text"])["tags"]) >= 9
 assert "HUNT-CORR-009" in by_id[7]["result"]["content"][0]["text"]
 vm = json.loads(by_id[8]["result"]["content"][0]["text"])
-assert vm["ok"] is True and len(vm["models"]) == 8
+assert vm["ok"] is True and len(vm["models"]) == 9
 assert by_id[9]["result"]["content"][0]["text"].startswith("flowchart LR")
 cust = json.loads(by_id[13]["result"]["content"][0]["text"])
 assert cust["schema"] == "blood-hunt-custody/v1" and len(cust["bundle_sha256"]) == 64 and len(cust["artifacts"]) == len(PATHS)
@@ -64,8 +66,12 @@ assert tac["schema"] == "blood-hunt-tactics/v1" and tac["total_stages"] == 12 an
 junit_xml = by_id[16]["result"]["content"][0]["text"]
 root_el = ET.fromstring(junit_xml)
 assert root_el.tag == "testsuites" and int(root_el.attrib["failures"]) >= 1
+ag = json.loads(by_id[17]["result"]["content"][0]["text"])
+assert ag["schema"] == "blood-hunt-attack-graph/v1" and ag["node_count"] >= 1 and isinstance(ag["choke_points"], list)
+ag_svg = by_id[18]["result"]["content"][0]["text"]
+assert "<svg " in ag_svg and "<script" not in ag_svg.lower() and "attack graph with shortest kill-chain path" in ag_svg
 assert by_id[10]["error"]["code"] == -32602
 assert by_id[11]["error"]["code"] == -32601
 assert by_id[12]["error"]["code"] == -32600
 assert sum(1 for m in msgs if m.get("id") is None and m.get("error", {}).get("code") == -32700) == 1
-print("MCP STDIO SUITE PASSED: 18/18 checks (streaming stdio, 10 tools, 8 models, 30 rules, junit, custody, navigator v4.5, tactics, errors -32600/-32601/-32602/-32700)")
+print("MCP STDIO SUITE PASSED: 20/20 checks (streaming stdio, 11 tools, 9 models, 30 rules, attack-graph json+svg, junit, custody, navigator v4.5, tactics, errors -32600/-32601/-32602/-32700)")

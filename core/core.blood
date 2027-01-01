@@ -14,8 +14,10 @@ pub fn render_report(r: HuntReport, fmt: str) -> Result<str, str> {
         "custody" => .Ok(emit_custody_json(r))
         "navigator" => .Ok(emit_navigator_json(r))
         "tactics" => .Ok(emit_tactics_json(r))
+        "attack-graph" => .Ok(emit_attack_graph_json(r))
+        "attack-graph-svg" => .Ok(emit_attack_graph_svg(r))
         "junit" => .Ok(emit_junit(r))
-        _ => .Err("unsupported format '$fmt' (expected summary|json|sarif|md|mermaid|csv|html|custody|navigator|tactics|junit)")
+        _ => .Err("unsupported format '$fmt' (expected summary|json|sarif|md|mermaid|csv|html|custody|navigator|tactics|attack-graph|attack-graph-svg|junit)")
     }
 }
 

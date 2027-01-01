@@ -170,3 +170,58 @@ pub fn check_tactic_progression_monotonic(enforce: bool) -> ModelResult {
     }
     ModelResult { states_checked: states, violated: violated }
 }
+
+// Verifies iterative Tarjan articulation points match naive component-cut oracle on canonical topologies.
+pub fn check_attack_graph_tarjan_model(enforce: bool) -> ModelResult {
+    let states: u64 = 0u64
+    let violated = false
+    // Topology 1: 4-node chain 0-1-2-3 (APs: 1, 2)
+    let e_chain: Vec<AttackEdge> = [
+        AttackEdge { src: 0u64, dst: 1u64, kind: "observes", weight: 1u64 }
+        AttackEdge { src: 1u64, dst: 2u64, kind: "triggers", weight: 1u64 }
+        AttackEdge { src: 2u64, dst: 3u64, kind: "advances", weight: 1u64 }
+    ]
+    let a_chain = build_undirected_adj(4u64, e_chain.view_of())
+    // Topology 2: 4-cycle 0-1-2-3-0 (APs: none)
+    let e_cycle: Vec<AttackEdge> = [
+        AttackEdge { src: 0u64, dst: 1u64, kind: "observes", weight: 1u64 }
+        AttackEdge { src: 1u64, dst: 2u64, kind: "triggers", weight: 1u64 }
+        AttackEdge { src: 2u64, dst: 3u64, kind: "advances", weight: 1u64 }
+        AttackEdge { src: 3u64, dst: 0u64, kind: "advances", weight: 1u64 }
+    ]
+    let a_cycle = build_undirected_adj(4u64, e_cycle.view_of())
+    // Topology 3: barbell (0-1-2-0) -- bridge (2-3) -- (3-4-5-3) (APs: 2, 3)
+    let e_bar: Vec<AttackEdge> = [
+        AttackEdge { src: 0u64, dst: 1u64, kind: "observes", weight: 1u64 }
+        AttackEdge { src: 1u64, dst: 2u64, kind: "observes", weight: 1u64 }
+        AttackEdge { src: 2u64, dst: 0u64, kind: "observes", weight: 1u64 }
+        AttackEdge { src: 2u64, dst: 3u64, kind: "triggers", weight: 1u64 }
+        AttackEdge { src: 3u64, dst: 4u64, kind: "advances", weight: 1u64 }
+        AttackEdge { src: 4u64, dst: 5u64, kind: "advances", weight: 1u64 }
+        AttackEdge { src: 5u64, dst: 3u64, kind: "advances", weight: 1u64 }
+    ]
+    let a_bar = build_undirected_adj(6u64, e_bar.view_of())
+    // Topology 4: star hub 0 connected to 1, 2, 3 (AP: 0 only)
+    let e_star: Vec<AttackEdge> = [
+        AttackEdge { src: 0u64, dst: 1u64, kind: "observes", weight: 1u64 }
+        AttackEdge { src: 0u64, dst: 2u64, kind: "observes", weight: 1u64 }
+        AttackEdge { src: 0u64, dst: 3u64, kind: "observes", weight: 1u64 }
+    ]
+    let a_star = build_undirected_adj(4u64, e_star.view_of())
+
+    let topos: Vec<Vec<Vec<u64>>> = [a_chain, a_cycle, a_bar, a_star]
+    for adj in topos {
+        let n = adj.len()
+        let base_c = count_components_skipping(n, adj.view_of(), -1i64).0
+        let aps = find_articulation_points_raw(n, adj.view_of())
+        for v in 0u64..n {
+            states += 1u64
+            let oracle_cut = count_components_skipping(n, adj.view_of(), v.to_i64()).0 > base_c
+            let reported = if enforce { aps[v] } else { false }
+            if reported != oracle_cut {
+                violated = true
+            }
+        }
+    }
+    ModelResult { states_checked: states, violated: violated }
+}

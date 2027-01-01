@@ -12,13 +12,13 @@ inputs:
   version:
     description: "blood-hunt release tag to download (SHA-256 verified)"
     required: false
-    default: "v1.7.0"
+    default: "v2.0.0"
   scope:
     description: "Correlation scope: global|entity"
     required: false
     default: "entity"
   format:
-    description: "Primary output format: summary|json|sarif|md|mermaid|csv|html|custody|navigator|tactics|junit"
+    description: "Primary output format: summary|json|sarif|md|mermaid|csv|html|custody|navigator|tactics|attack-graph|attack-graph-svg|junit"
     required: false
     default: "sarif"
   output:
@@ -35,6 +35,10 @@ inputs:
     default: ""
   tactics-report:
     description: "Optional path to write kill-chain tactic progression and entity blast-radius JSON"
+    required: false
+    default: ""
+  attack-graph:
+    description: "Optional path to write directed attack graph JSON (shortest kill-chain path + Tarjan choke points)"
     required: false
     default: ""
   exclude-tool:
@@ -119,6 +123,7 @@ runs:
         HUNT_HTML: ${{ inputs.html-dossier }}
         HUNT_NAV: ${{ inputs.navigator-layer }}
         HUNT_TAC: ${{ inputs.tactics-report }}
+        HUNT_AG: ${{ inputs.attack-graph }}
         EXCL_TOOL: ${{ inputs.exclude-tool }}
         EXCL_RULE: ${{ inputs.exclude-rule }}
         BASELINE_FILE: ${{ inputs.baseline }}
@@ -146,6 +151,9 @@ runs:
         fi
         if [ -n "$HUNT_TAC" ]; then
           "$HOME/.local/bin/blood-hunt" "${COMMON[@]}" --format tactics > "$HUNT_TAC" || true
+        fi
+        if [ -n "$HUNT_AG" ]; then
+          "$HOME/.local/bin/blood-hunt" "${COMMON[@]}" --format attack-graph > "$HUNT_AG" || true
         fi
         ARGS=("${COMMON[@]}" --format "$HUNT_FMT")
         [ -n "$FAIL_ON" ] && ARGS+=(--fail-on "$FAIL_ON")
