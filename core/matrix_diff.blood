@@ -1,0 +1,599 @@
+// Pure-Blood Release-over-Release 8-Domain Matrix Trajectory & Anti-Forgery Engine (deps: [], caps: []).
+// Compares two blood-hunt-diff-matrix/v1 snapshots (base -> head), independently recomputes
+// BOTH matrices from per-domain counts to detect top-level verdict, composite-score, missing-count,
+// or bundle_sha256 tampering, classifies all 8 domains, and emits summary, JSON, Markdown,
+// zero-script 2x4 trajectory SVG, OASIS SARIF 2.1.0, and strict XML-escaped JUnit XML.
+
+@derive(Eq, Show)
+pub struct DomainTrajectory {
+    pub domain: str
+    pub label: str
+    pub tool: str
+    pub base_present: bool
+    pub head_present: bool
+    pub base_verdict: str
+    pub head_verdict: str
+    pub base_state: str
+    pub head_state: str
+    pub base_score: u64
+    pub head_score: u64
+    pub score_delta: i64
+    pub introduced_delta: i64
+    pub fixed_delta: i64
+    pub persisted_delta: i64
+    pub transition: str
+    pub base_sha256: str
+    pub head_sha256: str
+    pub tampered: bool
+}
+
+@derive(Eq, Show)
+pub struct MatrixSnapshot {
+    pub version: str
+    pub claimed_gate: str
+    pub matrix: DiffMatrixReport
+    pub tampered: bool
+    pub reasons: Vec<str>
+}
+
+@derive(Eq, Show)
+pub struct MatrixDiffReport {
+    pub base_version: str
+    pub head_version: str
+    pub base_gate: str
+    pub head_gate: str
+    pub base_claimed_gate: str
+    pub head_claimed_gate: str
+    pub base_composite: u64
+    pub head_composite: u64
+    pub net_score_delta: i64
+    pub base_reported: u64
+    pub head_reported: u64
+    pub base_bundle_sha256: str
+    pub head_bundle_sha256: str
+    pub base_tampered: bool
+    pub head_tampered: bool
+    pub tamper_reasons: Vec<str>
+    pub newly_regressed: u64
+    pub resolved: u64
+    pub still_regressed: u64
+    pub coverage_dropped: u64
+    pub coverage_gained: u64
+    pub stable: u64
+    pub domains: Vec<DomainTrajectory>
+    pub trajectory_verdict: str
+    pub diff_sha256: str
+}
+
+fn md_bool(cur: std.json.Cursor, name: str) -> bool {
+    match dm_opt(cur, name) {
+        .Some(fc) => try { fc.as_bool()? } catch { std.json.Bad { .. } => false }
+        .None => false
+    }
+}
+
+fn md_signed(v: i64) -> str {
+    if v > 0i64 { "+${v}" } else { "${v}" }
+}
+
+fn md_parse_domain_row(el: std.json.Cursor) -> (DomainDiffEntry, bool) {
+    let raw_dom = dm_str(el, "domain")
+    let slot_i = dm_slot_index(raw_dom)
+    let def_label = if slot_i >= 0i64 { dm_core_slot(slot_i.to_u64()).1 } else { raw_dom.clone() }
+    let def_tool = if slot_i >= 0i64 { dm_core_slot(slot_i.to_u64()).2 } else { dm_pick(dm_str(el, "tool"), "unknown") }
+    let present = match dm_opt(el, "present") {
+        .Some(_) => md_bool(el, "present")
+        .None => dm_str(el, "verdict") != "missing"
+    }
+    if !present {
+        return (dm_empty_entry(raw_dom, dm_pick(dm_str(el, "label"), def_label), dm_pick(dm_str(el, "tool"), def_tool)), false)
+    }
+    let intro = dm_u64(el, "introduced_count")
+    let fixed = dm_u64(el, "fixed_count")
+    let pers = dm_u64(el, "persisted_count")
+    let score = dm_clamp_score(dm_u64(el, "regression_score"))
+    let row_verdict = dm_str(el, "verdict")
+    let claimed_v = dm_pick(dm_str(el, "claimed_verdict"), row_verdict)
+    let norm = dm_normalize_verdict(claimed_v, intro, fixed, pers, score)
+    let row_v_low = std.text.ascii_lower_str(row_verdict.trim().clone())
+    let row_tampered = norm.2 || (row_v_low.len() > 0u64 && row_v_low != norm.0)
+    let row_sha = dm_pick(dm_str(el, "sha256"), sha256_str_hex("${raw_dom}|${score}|${intro}|${fixed}|${pers}"))
+    let entry = DomainDiffEntry {
+        domain: raw_dom
+        label: dm_pick(dm_str(el, "label"), def_label)
+        tool: dm_pick(dm_str(el, "tool"), def_tool)
+        schema: dm_str(el, "schema")
+        source_file: dm_str(el, "source_file")
+        base_ref: dm_str(el, "base")
+        head_ref: dm_str(el, "head")
+        sha256: row_sha
+        present: true
+        claimed_verdict: claimed_v
+        verdict: norm.0
+        verdict_overridden: row_tampered
+        gate_state: norm.1
+        regression_score: score
+        introduced_count: intro
+        fixed_count: fixed
+        persisted_count: pers
+        extra_metric: dm_str(el, "extra_metric")
+        highlights: dm_str_vec(el, "highlights", 3u64)
+    }
+    (entry, row_tampered)
+}
+
+fn md_parse_snapshot(raw: [u8], side: str) -> Result<MatrixSnapshot, str> {
+    if raw.len() > MAX_INGEST_BYTES {
+        return .Err("${side} diff-matrix exceeds MAX_INGEST_BYTES")
+    }
+    let root = std.json.Cursor.new(raw)
+    let schema = dm_str(root, "schema")
+    if schema != "blood-hunt-diff-matrix/v1" {
+        return .Err("${side} snapshot schema '$schema' is not 'blood-hunt-diff-matrix/v1'")
+    }
+    let ver = dm_str(root, "version")
+    let claimed_gate = std.text.ascii_upper_str(dm_str(root, "gate_verdict").trim().clone())
+    let req_all = md_bool(root, "require_all")
+    let has_comp = match dm_opt(root, "composite_score") { .Some(_) => true, .None => false }
+    let claimed_comp = dm_u64(root, "composite_score")
+    let has_miss = match dm_opt(root, "domains_missing") { .Some(_) => true, .None => false }
+    let claimed_miss = dm_u64(root, "domains_missing")
+    let claimed_sha = dm_str(root, "bundle_sha256")
+
+    let entries: Vec<DomainDiffEntry> = []
+    let reasons: Vec<str> = []
+    let tampered = false
+
+    match dm_opt(root, "domains") {
+        .Some(ac) => {
+            let cur = ac
+            loop (i: u64 = 0u64) {
+                if i >= 64u64 { break }
+                let el = match j_next_elem(mut cur) { .Some(x) => x, .None => break }
+                let parsed = md_parse_domain_row(el)
+                if parsed.1 {
+                    tampered = true
+                    reasons.push("${side}:${parsed.0.domain}:verdict_overridden")
+                }
+                if parsed.0.present { entries.push(parsed.0) }
+                continue(i + 1u64)
+            }
+        }
+        .None => return .Err("${side} diff-matrix missing 'domains' array")
+    }
+    match dm_opt(root, "extra_domains") {
+        .Some(ac) => {
+            let cur = ac
+            loop (i: u64 = 0u64) {
+                if i >= 64u64 { break }
+                let el = match j_next_elem(mut cur) { .Some(x) => x, .None => break }
+                let parsed = md_parse_domain_row(el)
+                if parsed.1 {
+                    tampered = true
+                    reasons.push("${side}:${parsed.0.domain}:verdict_overridden")
+                }
+                if parsed.0.present { entries.push(parsed.0) }
+                continue(i + 1u64)
+            }
+        }
+        .None => {}
+    }
+
+    let recomputed = build_diff_matrix(entries, [], req_all)
+    if claimed_gate.len() > 0u64 && claimed_gate != recomputed.gate_verdict {
+        tampered = true
+        reasons.push("${side}:gate_verdict claimed=${claimed_gate} recomputed=${recomputed.gate_verdict}")
+    }
+    if has_comp && claimed_comp != recomputed.composite_score {
+        tampered = true
+        reasons.push("${side}:composite_score claimed=${claimed_comp} recomputed=${recomputed.composite_score}")
+    }
+    if has_miss && claimed_miss != recomputed.domains_missing {
+        tampered = true
+        reasons.push("${side}:domains_missing claimed=${claimed_miss} recomputed=${recomputed.domains_missing}")
+    }
+    if claimed_sha.len() > 0u64 && claimed_sha != recomputed.bundle_sha256 {
+        tampered = true
+        reasons.push("${side}:bundle_sha256 mismatch")
+    }
+    .Ok(MatrixSnapshot {
+        version: ver
+        claimed_gate: claimed_gate
+        matrix: recomputed
+        tampered: tampered
+        reasons: reasons
+    })
+}
+
+fn md_classify(b: DomainDiffEntry, h: DomainDiffEntry) -> str {
+    if b.present && !h.present { return "coverage_dropped" }
+    if !b.present && h.present {
+        if h.gate_state == "regressed" { return "newly_regressed" }
+        return "coverage_gained"
+    }
+    if !b.present && !h.present { return "stable" }
+    let b_reg = b.gate_state == "regressed"
+    let h_reg = h.gate_state == "regressed"
+    if !b_reg && h_reg { return "newly_regressed" }
+    if b_reg && !h_reg { return "resolved" }
+    if b_reg && h_reg { return "still_regressed" }
+    "stable"
+}
+
+pub fn build_matrix_diff(base: MatrixSnapshot, head: MatrixSnapshot) -> MatrixDiffReport {
+    let tamper_reasons: Vec<str> = []
+    for r in base.reasons { tamper_reasons.push(r.clone()) }
+    for r in head.reasons { tamper_reasons.push(r.clone()) }
+    let rows: Vec<DomainTrajectory> = []
+    let n_new: u64 = 0u64
+    let n_res: u64 = 0u64
+    let n_still: u64 = 0u64
+    let n_drop: u64 = 0u64
+    let n_gain: u64 = 0u64
+    let n_stab: u64 = 0u64
+    let digest_parts: Vec<str> = []
+
+    for i in 0u64..8u64 {
+        let sl = dm_core_slot(i)
+        let b = if i < base.matrix.domains.len() { base.matrix.domains[i].clone() } else { dm_empty_entry(sl.0, sl.1, sl.2) }
+        let h = if i < head.matrix.domains.len() { head.matrix.domains[i].clone() } else { dm_empty_entry(sl.0, sl.1, sl.2) }
+        let tr = md_classify(b, h)
+        if tr == "newly_regressed" { n_new += 1u64 }
+        else if tr == "resolved" { n_res += 1u64 }
+        else if tr == "still_regressed" { n_still += 1u64 }
+        else if tr == "coverage_dropped" { n_drop += 1u64 }
+        else if tr == "coverage_gained" { n_gain += 1u64 }
+        else { n_stab += 1u64 }
+        let sdelta = h.regression_score.to_i64() - b.regression_score.to_i64()
+        let idelta = h.introduced_count.to_i64() - b.introduced_count.to_i64()
+        let fdelta = h.fixed_count.to_i64() - b.fixed_count.to_i64()
+        let pdelta = h.persisted_count.to_i64() - b.persisted_count.to_i64()
+        digest_parts.push("${sl.0}:${tr}:${b.sha256}->${h.sha256}:${sdelta}")
+        rows.push(DomainTrajectory {
+            domain: sl.0
+            label: sl.1
+            tool: sl.2
+            base_present: b.present
+            head_present: h.present
+            base_verdict: b.verdict
+            head_verdict: h.verdict
+            base_state: b.gate_state
+            head_state: h.gate_state
+            base_score: b.regression_score
+            head_score: h.regression_score
+            score_delta: sdelta
+            introduced_delta: idelta
+            fixed_delta: fdelta
+            persisted_delta: pdelta
+            transition: tr
+            base_sha256: b.sha256
+            head_sha256: h.sha256
+            tampered: b.verdict_overridden || h.verdict_overridden
+        })
+    }
+
+    let net_delta = head.matrix.composite_score.to_i64() - base.matrix.composite_score.to_i64()
+    let verdict = if base.tampered || head.tampered || n_new > 0u64 || n_drop > 0u64 {
+        "BLOCK"
+    } else if n_still > 0u64 && net_delta > 0i64 {
+        "BLOCK"
+    } else if n_still > 0u64 {
+        "WARN"
+    } else if n_res > 0u64 || net_delta < 0i64 || n_gain > 0u64 {
+        "IMPROVED"
+    } else {
+        "PASS"
+    }
+    let diff_sha = sha256_str_hex(std.text.join(digest_parts, "\n"))
+
+    MatrixDiffReport {
+        base_version: base.version.clone()
+        head_version: head.version.clone()
+        base_gate: base.matrix.gate_verdict.clone()
+        head_gate: head.matrix.gate_verdict.clone()
+        base_claimed_gate: base.claimed_gate.clone()
+        head_claimed_gate: head.claimed_gate.clone()
+        base_composite: base.matrix.composite_score
+        head_composite: head.matrix.composite_score
+        net_score_delta: net_delta
+        base_reported: base.matrix.domains_reported
+        head_reported: head.matrix.domains_reported
+        base_bundle_sha256: base.matrix.bundle_sha256.clone()
+        head_bundle_sha256: head.matrix.bundle_sha256.clone()
+        base_tampered: base.tampered
+        head_tampered: head.tampered
+        tamper_reasons: tamper_reasons
+        newly_regressed: n_new
+        resolved: n_res
+        still_regressed: n_still
+        coverage_dropped: n_drop
+        coverage_gained: n_gain
+        stable: n_stab
+        domains: rows
+        trajectory_verdict: verdict
+        diff_sha256: diff_sha
+    }
+}
+
+pub fn matrix_diff_bytes(base_raw: [u8], head_raw: [u8], fmt: str) -> Result<str, str> {
+    let b = match md_parse_snapshot(base_raw, "base") {
+        .Ok(x) => x
+        .Err(e) => return .Err(e)
+    }
+    let h = match md_parse_snapshot(head_raw, "head") {
+        .Ok(x) => x
+        .Err(e) => return .Err(e)
+    }
+    let rep = build_matrix_diff(b, h)
+    render_matrix_diff(rep, fmt)
+}
+
+pub fn matrix_diff_should_fail(rep: MatrixDiffReport) -> bool {
+    rep.trajectory_verdict == "BLOCK"
+}
+
+pub fn emit_matrix_diff_json(r: MatrixDiffReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("{\"schema\":\"blood-hunt-matrix-diff/v1\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"trajectory_verdict\":")
+    push_json_str(mut out, r.trajectory_verdict)
+    out.push_str(",\"base_version\":")
+    push_json_str(mut out, r.base_version)
+    out.push_str(",\"head_version\":")
+    push_json_str(mut out, r.head_version)
+    out.push_str(",\"base_gate\":")
+    push_json_str(mut out, r.base_gate)
+    out.push_str(",\"head_gate\":")
+    push_json_str(mut out, r.head_gate)
+    out.push_str(",\"base_claimed_gate\":")
+    push_json_str(mut out, r.base_claimed_gate)
+    out.push_str(",\"head_claimed_gate\":")
+    push_json_str(mut out, r.head_claimed_gate)
+    out.push_str(",\"base_composite_score\":${r.base_composite},\"head_composite_score\":${r.head_composite},\"net_score_delta\":${r.net_score_delta},\"base_reported\":${r.base_reported},\"head_reported\":${r.head_reported},\"base_tampered\":${r.base_tampered},\"head_tampered\":${r.head_tampered},\"newly_regressed\":${r.newly_regressed},\"resolved\":${r.resolved},\"still_regressed\":${r.still_regressed},\"coverage_dropped\":${r.coverage_dropped},\"coverage_gained\":${r.coverage_gained},\"stable\":${r.stable},\"base_bundle_sha256\":")
+    push_json_str(mut out, r.base_bundle_sha256)
+    out.push_str(",\"head_bundle_sha256\":")
+    push_json_str(mut out, r.head_bundle_sha256)
+    out.push_str(",\"diff_sha256\":")
+    push_json_str(mut out, r.diff_sha256)
+    out.push_str(",\"tamper_reasons\":[")
+    for i in 0u64..r.tamper_reasons.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        push_json_str(mut out, r.tamper_reasons[i])
+    }
+    out.push_str("],\"domains\":[")
+    for i in 0u64..r.domains.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let d = r.domains[i]
+        out.push_str("{\"domain\":")
+        push_json_str(mut out, d.domain)
+        out.push_str(",\"label\":")
+        push_json_str(mut out, d.label)
+        out.push_str(",\"tool\":")
+        push_json_str(mut out, d.tool)
+        out.push_str(",\"transition\":")
+        push_json_str(mut out, d.transition)
+        out.push_str(",\"base_present\":${d.base_present},\"head_present\":${d.head_present},\"base_verdict\":")
+        push_json_str(mut out, d.base_verdict)
+        out.push_str(",\"head_verdict\":")
+        push_json_str(mut out, d.head_verdict)
+        out.push_str(",\"base_score\":${d.base_score},\"head_score\":${d.head_score},\"score_delta\":${d.score_delta},\"introduced_delta\":${d.introduced_delta},\"fixed_delta\":${d.fixed_delta},\"persisted_delta\":${d.persisted_delta},\"tampered\":${d.tampered},\"base_sha256\":")
+        push_json_str(mut out, d.base_sha256)
+        out.push_str(",\"head_sha256\":")
+        push_json_str(mut out, d.head_sha256)
+        out.push_str("}")
+    }
+    out.push_str("]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_matrix_diff_summary(r: MatrixDiffReport) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("blood-hunt matrix-diff v${VERSION} | TRAJECTORY=${r.trajectory_verdict} | gate=${r.base_gate}->${r.head_gate} | composite=${r.base_composite}->${r.head_composite} (${md_signed(r.net_score_delta)}) | coverage=${r.base_reported}/8->${r.head_reported}/8\n")
+    out.push_str("Transitions: new_reg=${r.newly_regressed} resolved=${r.resolved} still_reg=${r.still_regressed} drop=${r.coverage_dropped} gain=${r.coverage_gained} stable=${r.stable} | tampered=base:${r.base_tampered},head:${r.head_tampered}\n")
+    for d in r.domains {
+        let tm = if d.tampered { " [TAMPERED]" } else { "" }
+        out.push_str("  - ${d.label} (${d.tool}): ${d.transition} | ${d.base_verdict}->${d.head_verdict} | ${d.base_score}->${d.head_score} (${md_signed(d.score_delta)})${tm}\n")
+    }
+    for tr in r.tamper_reasons {
+        out.push_str("  ! tamper: ${tr}\n")
+    }
+    out.push_str("Trajectory SHA-256 (integrity digest): ${r.diff_sha256}\n")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_matrix_diff_md(r: MatrixDiffReport) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("## 8-Domain Matrix Trajectory — **`${r.trajectory_verdict}`** (`${r.base_gate}` -> `${r.head_gate}`, composite `${r.base_composite}` -> `${r.head_composite}`, `${md_signed(r.net_score_delta)}`)\n\n")
+    out.push_str("| Domain | Tool | Transition | Base -> Head | Score | Delta |\n")
+    out.push_str("| --- | --- | --- | --- | ---: | ---: |\n")
+    for d in r.domains {
+        out.push_str("| ${d.label} | `${d.tool}` | `${d.transition}` | `${d.base_verdict}` -> `${d.head_verdict}` | ${d.base_score} -> ${d.head_score} | ${md_signed(d.score_delta)} |\n")
+    }
+    if r.tamper_reasons.len() > 0u64 {
+        out.push_str("\n### Tamper Alerts\n")
+        for tr in r.tamper_reasons {
+            out.push_str("- `${tr}`\n")
+        }
+    }
+    out.push_str("\n- **Trajectory SHA-256 (integrity digest):** `${r.diff_sha256}`\n")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn md_colors(transition: str) -> (str, str, str) {
+    match transition {
+        "newly_regressed" => ("#ff7b72", "#2d1215", "#f85149")
+        "coverage_dropped" => ("#ff7b72", "#2d1215", "#f85149")
+        "resolved" => ("#3fb950", "#0f2417", "#238636")
+        "coverage_gained" => ("#58a6ff", "#102033", "#1f6feb")
+        "still_regressed" => ("#d29922", "#2b2111", "#9e6a03")
+        _ => ("#8b949e", "#161b22", "#30363d")
+    }
+}
+
+pub fn emit_matrix_diff_svg(r: MatrixDiffReport) -> str {
+    let cols_n: u64 = 4u64
+    let card_w: u64 = 270u64
+    let card_h: u64 = 152u64
+    let gap: u64 = 14u64
+    let svg_w: u64 = 20u64 + cols_n * card_w + (cols_n - 1u64) * gap + 20u64
+    let svg_h: u64 = 84u64 + 2u64 * card_h + gap + 42u64
+    let vcols = match r.trajectory_verdict {
+        "BLOCK" => ("#ff7b72", "#2d1215", "#f85149")
+        "WARN" => ("#d29922", "#2b2111", "#9e6a03")
+        "IMPROVED" => ("#3fb950", "#0f2417", "#238636")
+        _ => ("#58a6ff", "#102033", "#1f6feb")
+    }
+    let out = std.bytes.Bytes.with_capacity(6144u64)
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${svg_w} ${svg_h}\" width=\"${svg_w}\" height=\"${svg_h}\" role=\"img\" aria-label=\"blood-hunt 8-domain matrix trajectory\" data-trajectory=\"${html_escape(r.trajectory_verdict)}\">")
+    out.push_str("<rect width=\"${svg_w}\" height=\"${svg_h}\" rx=\"12\" fill=\"#0d1117\" stroke=\"#30363d\"/>")
+    out.push_str("<text x=\"20\" y=\"32\" fill=\"#e6edf3\" font-size=\"17\" font-weight=\"700\" font-family=\"ui-monospace,monospace\">blood-hunt matrix-diff v${html_escape(VERSION)} — 8-Domain Trajectory</text>")
+    out.push_str("<text x=\"20\" y=\"54\" fill=\"#8b949e\" font-size=\"11\" font-family=\"ui-monospace,monospace\">Gate: ${html_escape(r.base_gate)} -&gt; ${html_escape(r.head_gate)} | Composite: ${r.base_composite} -&gt; ${r.head_composite} (${md_signed(r.net_score_delta)}) | Coverage: ${r.base_reported}/8 -&gt; ${r.head_reported}/8 | +${r.newly_regressed} new -${r.resolved} resolved</text>")
+    out.push_str("<rect x=\"${svg_w - 134u64}\" y=\"18\" width=\"114\" height=\"32\" rx=\"16\" fill=\"${vcols.1}\" stroke=\"${vcols.2}\" stroke-width=\"1.8\"/>")
+    out.push_str("<text x=\"${svg_w - 77u64}\" y=\"39\" fill=\"${vcols.0}\" font-size=\"12\" font-weight=\"700\" text-anchor=\"middle\" font-family=\"ui-monospace,monospace\">${html_escape(r.trajectory_verdict)}</text>")
+
+    for i in 0u64..r.domains.len() {
+        let d = r.domains[i]
+        let col = i % cols_n
+        let row = i / cols_n
+        let x = 20u64 + col * (card_w + gap)
+        let y = 84u64 + row * (card_h + gap)
+        let c = md_colors(d.transition)
+        out.push_str("<g data-domain=\"${html_escape(d.domain)}\" data-transition=\"${html_escape(d.transition)}\">")
+        out.push_str("<rect x=\"${x}\" y=\"${y}\" width=\"${card_w}\" height=\"${card_h}\" rx=\"8\" fill=\"${c.1}\" stroke=\"${c.2}\" stroke-width=\"1.5\"/>")
+        out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 22u64}\" fill=\"#e6edf3\" font-size=\"12\" font-weight=\"700\" font-family=\"ui-monospace,monospace\">${html_escape(d.label)}</text>")
+        out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 38u64}\" fill=\"#8b949e\" font-size=\"10\" font-family=\"ui-monospace,monospace\">${html_escape(d.tool)}</text>")
+        out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 64u64}\" fill=\"${c.0}\" font-size=\"13\" font-weight=\"700\" font-family=\"ui-monospace,monospace\">${html_escape(std.text.ascii_upper_str(d.transition))}</text>")
+        out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 88u64}\" fill=\"#e6edf3\" font-size=\"11\" font-family=\"ui-monospace,monospace\">${html_escape(d.base_verdict)} -&gt; ${html_escape(d.head_verdict)}</text>")
+        out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 110u64}\" fill=\"${c.0}\" font-size=\"12\" font-weight=\"700\" font-family=\"ui-monospace,monospace\">${d.base_score} -&gt; ${d.head_score} (${md_signed(d.score_delta)})</text>")
+        let dt = "intro ${md_signed(d.introduced_delta)}  fix ${md_signed(d.fixed_delta)}  keep ${md_signed(d.persisted_delta)}"
+        out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 132u64}\" fill=\"#8b949e\" font-size=\"9.5\" font-family=\"ui-monospace,monospace\">${html_escape(dt)}</text>")
+        out.push_str("</g>")
+    }
+
+    let fy = svg_h - 16u64
+    out.push_str("<text x=\"20\" y=\"${fy}\" fill=\"#6e7681\" font-size=\"9.5\" font-family=\"ui-monospace,monospace\">Trajectory SHA-256: ${html_escape(r.diff_sha256)} | zero-script offline SVG (caps: [] core)</text>")
+    out.push_str("</svg>")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+struct MdSarifItem {
+    rule_id: str
+    level: str
+    msg: str
+    domain: str
+    tool: str
+    sha: str
+}
+
+fn md_push_sarif_res(mut out: std.bytes.Bytes, mut first: bool, item: MdSarifItem) {
+    if !first { out.push_byte(44u8) }
+    first = false
+    out.push_str("{\"ruleId\":")
+    push_json_str(mut out, item.rule_id)
+    out.push_str(",\"level\":")
+    push_json_str(mut out, item.level)
+    out.push_str(",\"message\":{\"text\":")
+    push_json_str(mut out, item.msg)
+    out.push_str("},\"partialFingerprints\":{\"primaryLocationLineHash\":")
+    push_json_str(mut out, item.sha)
+    out.push_str("},\"properties\":{\"domain\":")
+    push_json_str(mut out, item.domain)
+    out.push_str(",\"tool\":")
+    push_json_str(mut out, item.tool)
+    out.push_str("}}")
+}
+
+pub fn emit_matrix_diff_sarif(r: MatrixDiffReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("{\"$$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"blood-hunt\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"informationUri\":\"https://github.com/h4-labs/blood-hunt\",\"rules\":[")
+    out.push_str("{\"id\":\"MD-NEW-REGRESSION\",\"name\":\"NewDomainRegression\",\"shortDescription\":{\"text\":\"Domain transitioned into regression between matrix snapshots\"},\"defaultConfiguration\":{\"level\":\"error\"}},")
+    out.push_str("{\"id\":\"MD-COVERAGE-DROPPED\",\"name\":\"CoverageDropped\",\"shortDescription\":{\"text\":\"Previously reported security domain disappeared from head matrix\"},\"defaultConfiguration\":{\"level\":\"error\"}},")
+    out.push_str("{\"id\":\"MD-MATRIX-TAMPERED\",\"name\":\"MatrixTampered\",\"shortDescription\":{\"text\":\"Matrix verdict, composite score, missing count, or digest disagreed with recomputed values\"},\"defaultConfiguration\":{\"level\":\"error\"}},")
+    out.push_str("{\"id\":\"MD-STILL-REGRESSED\",\"name\":\"PersistentRegression\",\"shortDescription\":{\"text\":\"Domain remained regressed across both matrix snapshots\"},\"defaultConfiguration\":{\"level\":\"warning\"}}")
+    out.push_str("]}},\"properties\":{\"schema\":\"blood-hunt-matrix-diff/v1\",\"trajectory_verdict\":")
+    push_json_str(mut out, r.trajectory_verdict)
+    out.push_str(",\"newly_regressed\":${r.newly_regressed},\"resolved\":${r.resolved},\"still_regressed\":${r.still_regressed},\"coverage_dropped\":${r.coverage_dropped},\"coverage_gained\":${r.coverage_gained},\"net_score_delta\":${r.net_score_delta},\"base_tampered\":${r.base_tampered},\"head_tampered\":${r.head_tampered},\"diff_sha256\":")
+    push_json_str(mut out, r.diff_sha256)
+    out.push_str("},\"results\":[")
+    let first = true
+    for tr in r.tamper_reasons {
+        md_push_sarif_res(mut out, mut first, MdSarifItem {
+            rule_id: "MD-MATRIX-TAMPERED", level: "error", msg: "Tampered matrix snapshot: ${tr}",
+            domain: "matrix", tool: "blood-hunt", sha: r.diff_sha256.clone()
+        })
+    }
+    for d in r.domains {
+        if d.transition == "newly_regressed" {
+            md_push_sarif_res(mut out, mut first, MdSarifItem {
+                rule_id: "MD-NEW-REGRESSION", level: "error",
+                msg: "${d.label} (${d.tool}) newly regressed (${d.base_verdict} -> ${d.head_verdict}, score ${d.base_score} -> ${d.head_score})",
+                domain: d.domain.clone(), tool: d.tool.clone(), sha: r.diff_sha256.clone()
+            })
+        } else if d.transition == "coverage_dropped" {
+            md_push_sarif_res(mut out, mut first, MdSarifItem {
+                rule_id: "MD-COVERAGE-DROPPED", level: "error",
+                msg: "${d.label} (${d.tool}) coverage dropped from head matrix",
+                domain: d.domain.clone(), tool: d.tool.clone(), sha: r.diff_sha256.clone()
+            })
+        } else if d.transition == "still_regressed" {
+            md_push_sarif_res(mut out, mut first, MdSarifItem {
+                rule_id: "MD-STILL-REGRESSED", level: "warning",
+                msg: "${d.label} (${d.tool}) remained regressed (${d.base_score} -> ${d.head_score})",
+                domain: d.domain.clone(), tool: d.tool.clone(), sha: r.diff_sha256.clone()
+            })
+        }
+    }
+    out.push_str("]}]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_matrix_diff_junit(r: MatrixDiffReport) -> str {
+    let failures = r.newly_regressed + r.coverage_dropped + (if r.base_tampered || r.head_tampered { 1u64 } else { 0u64 })
+    let tests = r.domains.len() + (if r.base_tampered || r.head_tampered { 1u64 } else { 0u64 })
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    out.push_str("<testsuites name=\"blood-hunt-matrix-diff\" tests=\"${tests}\" failures=\"${failures}\" errors=\"0\" skipped=\"0\">\n")
+    out.push_str("  <testsuite name=\"blood-hunt-matrix-diff-v${xml_escape(VERSION)}\" tests=\"${tests}\" failures=\"${failures}\" errors=\"0\" skipped=\"0\">\n")
+    out.push_str("    <properties>\n")
+    out.push_str("      <property name=\"trajectory_verdict\" value=\"${xml_escape(r.trajectory_verdict)}\"/>\n")
+    out.push_str("      <property name=\"net_score_delta\" value=\"${r.net_score_delta}\"/>\n")
+    out.push_str("      <property name=\"base_tampered\" value=\"${r.base_tampered}\"/>\n")
+    out.push_str("      <property name=\"head_tampered\" value=\"${r.head_tampered}\"/>\n")
+    out.push_str("      <property name=\"diff_sha256\" value=\"${xml_escape(r.diff_sha256)}\"/>\n")
+    out.push_str("    </properties>\n")
+    if r.base_tampered || r.head_tampered {
+        out.push_str("    <testcase classname=\"blood-hunt.matrix-diff\" name=\"integrity\">\n")
+        out.push_str("      <failure type=\"matrix_tampered\" message=\"Matrix snapshot integrity mismatch\">${xml_escape(std.text.join(r.tamper_reasons, "; "))}</failure>\n")
+        out.push_str("    </testcase>\n")
+    }
+    for d in r.domains {
+        let nm = xml_escape("${d.domain} (${d.tool})")
+        if d.transition == "newly_regressed" || d.transition == "coverage_dropped" {
+            let msg = "${d.label} (${d.tool}): ${d.transition} (${d.base_verdict} -> ${d.head_verdict}, ${d.base_score} -> ${d.head_score})"
+            out.push_str("    <testcase classname=\"blood-hunt.matrix-diff\" name=\"${nm}\">\n")
+            out.push_str("      <failure type=\"${xml_escape(d.transition)}\" message=\"${xml_escape(msg)}\"/>\n")
+            out.push_str("    </testcase>\n")
+        } else {
+            out.push_str("    <testcase classname=\"blood-hunt.matrix-diff\" name=\"${nm}\"/>\n")
+        }
+    }
+    out.push_str("  </testsuite>\n</testsuites>\n")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn render_matrix_diff(r: MatrixDiffReport, fmt: str) -> Result<str, str> {
+    match std.text.ascii_lower_str(fmt.trim().clone()) {
+        "json" => .Ok(emit_matrix_diff_json(r))
+        "svg" => .Ok(emit_matrix_diff_svg(r))
+        "sarif" => .Ok(emit_matrix_diff_sarif(r))
+        "junit" => .Ok(emit_matrix_diff_junit(r))
+        "md" => .Ok(emit_matrix_diff_md(r))
+        "markdown" => .Ok(emit_matrix_diff_md(r))
+        "summary" => .Ok(emit_matrix_diff_summary(r))
+        "text" => .Ok(emit_matrix_diff_summary(r))
+        _ => .Err("unsupported matrix-diff format '$fmt' (expected summary|json|md|svg|sarif|junit)")
+    }
+}

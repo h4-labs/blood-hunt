@@ -915,3 +915,81 @@ test "v2.7.0 8-domain gate matrix ingests agentir-diff/v1 and agenttap-diff/v1 a
     assert ws.len() == 0u64
     assert has_corr(correlate_findings(fs, ws), "HUNT-CORR-036")
 }
+
+test "v2.8.0 matrix-diff detects new regressions, coverage drops, tampered verdict/score/sha, and escapes SVG/JUnit" {
+    let base_air = "{\"schema\":\"agentir-diff/v1\",\"base\":\"a\",\"head\":\"b\",\"verdict\":\"clear\",\"regression_score\":0,\"introduced_count\":0,\"fixed_count\":0,\"persisted_count\":0,\"new_secrets_count\":0,\"carved_deleted_delta\":[0,0],\"sealed_delta\":[0,0],\"items\":[]}"
+    let base_y = "{\"schema\":\"blood-yara-diff/v1\",\"base\":\"a\",\"head\":\"b\",\"verdict\":\"regressed\",\"regression_score\":500,\"introduced_count\":2,\"fixed_count\":0,\"persisted_count\":0,\"rwx_delta\":[0,1],\"high_entropy_delta\":[0,1],\"items\":[{\"state\":\"introduced\",\"category\":\"rwx\",\"rule_id\":\"BYARA-1\",\"severity\":\"critical\",\"label\":\"rwx\"}]}"
+    let head_p = "{\"schema\":\"blood-pcap-diff/v1\",\"base\":\"a\",\"head\":\"b\",\"verdict\":\"regressed\",\"regression_score\":250,\"introduced_count\":1,\"fixed_count\":0,\"persisted_count\":0,\"new_ja4_count\":1,\"items\":[{\"state\":\"introduced\",\"category\":\"ja4\",\"rule_id\":\"PCAP-1\",\"severity\":\"high\",\"label\":\"ja4\"}]}"
+    let base_m = build_diff_matrix([
+        match dm_parse_entry(std.bytes.of_str(base_air).view_of(), "air.json") { .Ok(v) => v, .Err(_) => { assert false; return } }
+        match dm_parse_entry(std.bytes.of_str(base_y).view_of(), "y.json") { .Ok(v) => v, .Err(_) => { assert false; return } }
+    ], [], false)
+    let head_m = build_diff_matrix([
+        match dm_parse_entry(std.bytes.of_str(head_p).view_of(), "p.json") { .Ok(v) => v, .Err(_) => { assert false; return } }
+    ], [], false)
+    let base_j = emit_diff_matrix_json(base_m)
+    let head_j = emit_diff_matrix_json(head_m)
+    let md_j = match matrix_diff_bytes(std.bytes.of_str(base_j).view_of(), std.bytes.of_str(head_j).view_of(), "json") { .Ok(s) => s, .Err(_) => { assert false; return } }
+    assert md_j.contains("\"schema\":\"blood-hunt-matrix-diff/v1\"")
+    assert md_j.contains("\"trajectory_verdict\":\"BLOCK\"")
+    assert md_j.contains("\"newly_regressed\":1")
+    assert md_j.contains("\"coverage_dropped\":2")
+    assert md_j.contains("\"base_tampered\":false") && md_j.contains("\"head_tampered\":false")
+
+    let svg = match matrix_diff_bytes(std.bytes.of_str(base_j).view_of(), std.bytes.of_str(head_j).view_of(), "svg") { .Ok(s) => s, .Err(_) => { assert false; return } }
+    assert svg.contains("data-trajectory=\"BLOCK\"") && svg.contains("data-transition=\"coverage_dropped\"") && !svg.contains("<script")
+
+    let sarif = match matrix_diff_bytes(std.bytes.of_str(base_j).view_of(), std.bytes.of_str(head_j).view_of(), "sarif") { .Ok(s) => s, .Err(_) => { assert false; return } }
+    assert sarif.contains("\"ruleId\":\"MD-NEW-REGRESSION\"") && sarif.contains("\"ruleId\":\"MD-COVERAGE-DROPPED\"")
+
+    let junit = match matrix_diff_bytes(std.bytes.of_str(base_j).view_of(), std.bytes.of_str(head_j).view_of(), "junit") { .Ok(s) => s, .Err(_) => { assert false; return } }
+    assert junit.contains("tests=\"8\" failures=\"3\" errors=\"0\" skipped=\"0\"")
+
+    // Tamper test: forged top-level composite_score and bundle_sha256 must be rejected
+    let tampered_head = head_j.replace("\"composite_score\":250", "\"composite_score\":0")
+    let tj = match matrix_diff_bytes(std.bytes.of_str(base_j).view_of(), std.bytes.of_str(tampered_head).view_of(), "json") { .Ok(s) => s, .Err(_) => { assert false; return } }
+    assert tj.contains("\"head_tampered\":true") && tj.contains("\"trajectory_verdict\":\"BLOCK\"")
+    assert !check_matrix_diff_model(true).violated && check_matrix_diff_model(false).violated
+}
+
+test "v2.8.0 matrix-diff conservation and antisymmetry hold on random matrix pairs" (seed: u64, mut random: std.Tape) {
+    let b_entries: Vec<DomainDiffEntry> = []
+    let h_entries: Vec<DomainDiffEntry> = []
+    for i in 0u64..8u64 {
+        let sl = dm_core_slot(i)
+        let b_mode = random.pick(3u64)
+        let h_mode = random.pick(3u64)
+        if b_mode > 0u64 {
+            let sc = if b_mode == 2u64 { 50u64 + random.pick(451u64) } else { 0u64 }
+            let intro = if b_mode == 2u64 { 1u64 } else { 0u64 }
+            let nm = dm_normalize_verdict("", intro, 0u64, 0u64, sc)
+            b_entries.push(DomainDiffEntry {
+                domain: sl.0.clone(), label: sl.1.clone(), tool: sl.2.clone(), schema: "t", source_file: "b", base_ref: "1", head_ref: "2",
+                sha256: "b${i}", present: true, claimed_verdict: nm.0.clone(), verdict: nm.0.clone(), verdict_overridden: false,
+                gate_state: nm.1, regression_score: sc, introduced_count: intro, fixed_count: 0u64, persisted_count: 0u64,
+                extra_metric: "", highlights: []
+            })
+        }
+        if h_mode > 0u64 {
+            let sc = if h_mode == 2u64 { 50u64 + random.pick(451u64) } else { 0u64 }
+            let intro = if h_mode == 2u64 { 1u64 } else { 0u64 }
+            let nm = dm_normalize_verdict("", intro, 0u64, 0u64, sc)
+            h_entries.push(DomainDiffEntry {
+                domain: sl.0.clone(), label: sl.1.clone(), tool: sl.2.clone(), schema: "t", source_file: "h", base_ref: "1", head_ref: "2",
+                sha256: "h${i}", present: true, claimed_verdict: nm.0.clone(), verdict: nm.0.clone(), verdict_overridden: false,
+                gate_state: nm.1, regression_score: sc, introduced_count: intro, fixed_count: 0u64, persisted_count: 0u64,
+                extra_metric: "", highlights: []
+            })
+        }
+    }
+    let bm = build_diff_matrix(b_entries, [], false)
+    let hm = build_diff_matrix(h_entries, [], false)
+    let bs = MatrixSnapshot { version: "1", claimed_gate: bm.gate_verdict.clone(), matrix: bm, tampered: false, reasons: [] }
+    let hs = MatrixSnapshot { version: "2", claimed_gate: hm.gate_verdict.clone(), matrix: hm, tampered: false, reasons: [] }
+    let fwd = build_matrix_diff(bs, hs)
+    let rev = build_matrix_diff(hs, bs)
+    assert fwd.newly_regressed + fwd.resolved + fwd.still_regressed + fwd.coverage_dropped + fwd.coverage_gained + fwd.stable == 8u64
+    assert rev.newly_regressed + rev.resolved + rev.still_regressed + rev.coverage_dropped + rev.coverage_gained + rev.stable == 8u64
+    assert fwd.net_score_delta == -rev.net_score_delta
+    assert fwd.still_regressed == rev.still_regressed
+}

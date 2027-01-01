@@ -46,7 +46,7 @@ const bundle = [
 ].join("\x1e");
 const repGlobal = JSON.parse(await runCall(new TextEncoder().encode(bundle), "json"));
 assert.equal(repGlobal.schema, "blood-hunt-report/v1");
-assert.equal(repGlobal.version, "2.7.0");
+assert.equal(repGlobal.version, "2.8.0");
 assert.equal(repGlobal.bundle_sha256.length, 64);
 assert.equal(repGlobal.evidence_digests.length, 3);
 assert.ok(repGlobal.correlations.some((c) => c.rule_id === "HUNT-CORR-001"));
@@ -208,4 +208,47 @@ assert.ok(dmJunit.startsWith('<?xml version="1.0"') && dmJunit.includes('tests="
 const dmJunitStrict = await runMatrix(JSON.stringify({ schema: "bloodray-taint-diff/v1", path_a: "a", path_b: "b", verdict: "clear", regression_score: 0, introduced_count: 0, fixed_count: 0, persisted_count: 0, flows: [] }), "junit-strict");
 assert.ok(dmJunitStrict.includes('failures="7"') && dmJunitStrict.includes('type="missing_required"'));
 console.log("PASS [8/8]: bhunt_diff_matrix 8-domain gate JSON/SVG/MD/SARIF/JUnit/strict/anti-forgery/malformed verified in 0-import wasm32");
+
+async function runMatrixDiff(baseStr, headStr, fmt) {
+  const inst = await WebAssembly.instantiate(mod, {});
+  const w = inst.exports;
+  if (typeof w.__wasm_call_ctors === "function") w.__wasm_call_ctors();
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const bU = enc.encode(baseStr), hU = enc.encode(headStr), fU = enc.encode(fmt);
+  const bL = Math.max(1, bU.length), hL = Math.max(1, hU.length), fL = Math.max(1, fU.length);
+  const bP = w.blood_alloc(bL, 16) >>> 0, hP = w.blood_alloc(hL, 16) >>> 0, fP = w.blood_alloc(fL, 16) >>> 0;
+  let outCap = Math.max(65536, (bU.length + hU.length) * 2), outP = w.blood_alloc(outCap, 16) >>> 0, trapped = false;
+  try {
+    new Uint8Array(w.memory.buffer, bP, bU.length).set(bU);
+    new Uint8Array(w.memory.buffer, hP, hU.length).set(hU);
+    new Uint8Array(w.memory.buffer, fP, fU.length).set(fU);
+    let n = w.bhunt_matrix_diff(bP, bU.length, hP, hU.length, fP, fU.length, outP, outCap);
+    if (n < 0) {
+      w.blood_free(outP, outCap); outCap = (-n) + 64; outP = w.blood_alloc(outCap, 16) >>> 0;
+      n = w.bhunt_matrix_diff(bP, bU.length, hP, hU.length, fP, fU.length, outP, outCap);
+    }
+    assert.ok(n >= 0);
+    return dec.decode(new Uint8Array(w.memory.buffer, outP, n));
+  } catch (e) { trapped = true; throw e; }
+  finally { if (!trapped) { w.blood_free(bP, bL); w.blood_free(hP, hL); w.blood_free(fP, fL); w.blood_free(outP, outCap); } }
+}
+
+const cleanDm = await runMatrix(JSON.stringify({ schema: "agenttap-diff/v1", base: "s1", head: "s2", verdict: "clear", regression_score: 0, introduced_count: 0, fixed_count: 0, persisted_count: 0, new_servers_count: 0, removed_servers_count: 0, items: [] }), "json");
+const mdSelf = JSON.parse(await runMatrixDiff(cleanDm, cleanDm, "json"));
+assert.equal(mdSelf.schema, "blood-hunt-matrix-diff/v1");
+assert.equal(mdSelf.trajectory_verdict, "PASS");
+assert.equal(mdSelf.base_tampered, false);
+assert.equal(mdSelf.head_tampered, false);
+assert.equal(mdSelf.net_score_delta, 0);
+const mdTampered = JSON.parse(await runMatrixDiff(cleanDm, JSON.stringify({ ...JSON.parse(dmObj ? JSON.stringify(dmObj) : cleanDm), gate_verdict: "PASS" }), "json"));
+assert.equal(mdTampered.head_tampered, true);
+assert.equal(mdTampered.trajectory_verdict, "BLOCK");
+const mdSvg = await runMatrixDiff(cleanDm, JSON.stringify(dmObj), "svg");
+assert.ok(mdSvg.includes("<svg ") && mdSvg.includes('data-trajectory="BLOCK"') && !mdSvg.includes("<script"));
+const mdSarif = JSON.parse(await runMatrixDiff(cleanDm, JSON.stringify(dmObj), "sarif"));
+assert.equal(mdSarif.version, "2.1.0");
+assert.ok(mdSarif.runs[0].results.some((r) => r.ruleId === "MD-NEW-REGRESSION"));
+const mdJunit = await runMatrixDiff(cleanDm, JSON.stringify(dmObj), "junit");
+assert.ok(mdJunit.startsWith('<?xml version="1.0"') && mdJunit.includes('type="newly_regressed"'));
+console.log("PASS [9/9]: bhunt_matrix_diff release-over-release trajectory JSON/SVG/SARIF/JUnit/anti-forgery verified in 0-import wasm32");
 console.log("ALL WASM32 NODE RUNTIME TESTS PASSED");
