@@ -824,8 +824,8 @@ test "v2.4.0 diff matrix conservation and score monotonicity hold across random 
         entries.push(DomainDiffEntry {
             domain: sl.0, label: sl.1, tool: sl.2, schema: "test/v1", source_file: "f${i}",
             base_ref: "a", head_ref: "b", sha256: "abc${i}", present: true,
-            verdict: norm.0, gate_state: norm.1, regression_score: sc,
-            introduced_count: intro, fixed_count: fixed, persisted_count: pers,
+            claimed_verdict: "", verdict: norm.0, verdict_overridden: norm.2, gate_state: norm.1,
+            regression_score: sc, introduced_count: intro, fixed_count: fixed, persisted_count: pers,
             extra_metric: "", highlights: []
         })
     }
@@ -836,4 +836,57 @@ test "v2.4.0 diff matrix conservation and score monotonicity hold across random 
     assert m.composite_score <= 1000u64 && m.composite_score >= m.max_score
     let want_block = has_reg || (req_all && m.domains_missing > 0u64)
     assert (m.gate_verdict == "BLOCK") == want_block
+}
+
+test "v2.6.0 diff-matrix SARIF 2.1.0, JUnit XML, verdict_overridden anti-forgery, and Model 12" {
+    let forged_evtx = "{\"schema\":\"blood-evtx-diff/v1\",\"base\":\"a.evtx\",\"head\":\"b.evtx\",\"verdict\":\"remediated\",\"regression_score\":0,\"introduced_count\":1,\"fixed_count\":0,\"persisted_count\":0,\"items\":[{\"state\":\"introduced\",\"category\":\"sigma\",\"rule_id\":\"SIG-9\",\"severity\":\"critical\",\"label\":\"<script>alert(1)</script>&\\\"'\"}]}"
+    let ok_pcap = "{\"schema\":\"blood-pcap-diff/v1\",\"base\":\"a.pcap\",\"head\":\"b.pcap\",\"verdict\":\"clear\",\"regression_score\":0,\"introduced_count\":0,\"fixed_count\":0,\"persisted_count\":0,\"new_ja4_count\":0,\"items\":[]}"
+    let bundle = "${forged_evtx}\x1e${ok_pcap}"
+
+    let mj = match diff_matrix_bundle_bytes(std.bytes.of_str(bundle).view_of(), "json") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert mj.contains("\"claimed_verdict\":\"remediated\"")
+    assert mj.contains("\"verdict_overridden\":true")
+
+    let sarif = match diff_matrix_bundle_bytes(std.bytes.of_str(bundle).view_of(), "sarif") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert sarif.contains("\"version\":\"2.1.0\"")
+    assert sarif.contains("\"ruleId\":\"DM-REGRESSED\"")
+    assert sarif.contains("\"ruleId\":\"DM-VERDICT-TAMPERED\"")
+    assert !sarif.contains("\"ruleId\":\"DM-MISSING-REQUIRED\"")
+    assert sarif.contains("\"primaryLocationLineHash\"")
+
+    let sarif_strict = match diff_matrix_bundle_bytes(std.bytes.of_str(bundle).view_of(), "sarif-strict") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert sarif_strict.contains("\"ruleId\":\"DM-MISSING-REQUIRED\"")
+
+    let junit = match diff_matrix_bundle_bytes(std.bytes.of_str(bundle).view_of(), "junit") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert junit.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+    assert junit.contains("tests=\"6\" failures=\"1\" errors=\"0\" skipped=\"4\"")
+    assert junit.contains("type=\"verdict_tampered\"")
+    assert junit.contains("&lt;script&gt;alert(1)&lt;/script&gt;&amp;&quot;&apos;")
+    assert !junit.contains("<script>")
+
+    let junit_strict = match diff_matrix_bundle_bytes(std.bytes.of_str(bundle).view_of(), "junit-strict") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert junit_strict.contains("tests=\"6\" failures=\"5\" errors=\"0\" skipped=\"0\"")
+    assert junit_strict.contains("type=\"missing_required\"")
+
+    let ms = emit_diff_matrix_summary(build_diff_matrix([
+        match dm_parse_entry(std.bytes.of_str(forged_evtx).view_of(), "e.json") { .Ok(v) => v, .Err(_) => { assert false; return } }
+    ], [], false))
+    assert ms.contains("[TAMPERED: claimed=remediated]")
+
+    assert !check_diff_matrix_export_model(true).violated && check_diff_matrix_export_model(false).violated
 }
