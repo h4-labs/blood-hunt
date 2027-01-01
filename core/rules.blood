@@ -268,6 +268,13 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             description: "Correlates packaged JS native-addon loading or WebMCP tool registration (`bundletrace` `BT-NATIVELOAD-001`/`BT-WEBMCP-001`) with binary loader/FFI risk (`bloodray` `BRAY031`/`BRAY032`/`BRAY034`, `blood-sbom` `BSBOM-BIN-008..013`/`BSBOM-FFI-008`/`BSBOM-FFI-009`), unsigned bundle artifacts (`BT-SIGN-001`/`BT-SIGN-002`), or runtime MCP telemetry (`agenttap`/`agentir`)."
             remediation: "Pin and code-sign packaged native addons, restrict `Ffi.links` exports to reviewed root entrypoints, and enforce strict WebMCP tool schema validation plus runtime MCP policy checks."
         },
+        CorrRuleDoc {
+            id: "HUNT-CORR-039", title: "Cross-Domain Anti-Forensics, Log Tampering & Parser-Defense Evasion"
+            severity: .High
+            tags: ["defense-evasion", "anti-forensics", "integrity", "cwe-776", "attack.defense-evasion", "attack.t1070.001", "attack.t1070.006"]
+            description: "Correlates Windows EVTX integrity/tamper/slack/timestomp/BinXML-defense alerts (`EVTX-TAMPER-001..008`, `EVTX-CORR-004`), network framing or DNS compression-loop attacks (`PCAP-SEC-002`, `PCAP-SEC-008`), or wire-chain tampering (`RECON-CHAIN-TAMPER`) across multiple tools or paired with packed/RWX binaries (`BYARA-ENTROPY-001`, `BYARA-RWX-001`)."
+            remediation: "Preserve raw evidence hashes immediately, recover unallocated EVTX slack records, isolate hosts sending CWE-776 parser-bomb traffic, and triage co-occurring packed or RWX executables."
+        },
     ]
 }
 

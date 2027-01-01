@@ -861,6 +861,7 @@ fn ingest_single_json_object(raw: [u8], source_name: str, mut out: Vec<HuntFindi
                     let ent = if host_hint.len() > 0u64 { normalize_entity(host_hint) } else { src_ent.clone() }
                     let tgs: Vec<str> = ["network"]
                     if rid == "PCAP-SEC-001" { tgs.push("attack.t1071.004"); tgs.push("attack.exfiltration") }
+                    else if rid == "PCAP-SEC-002" { tgs.push("parser-defense"); tgs.push("cwe-776"); tgs.push("anti-forensics") }
                     else if rid == "PCAP-SEC-003" { tgs.push("attack.t1040"); tgs.push("cleartext"); tgs.push("secret") }
                     else if rid == "PCAP-SEC-004" { tgs.push("attack.t1071"); tgs.push("attack.command-and-control") }
                     else if rid == "PCAP-SEC-005" { tgs.push("attack.t1046"); tgs.push("attack.discovery") }
@@ -889,6 +890,7 @@ fn ingest_single_json_object(raw: [u8], source_name: str, mut out: Vec<HuntFindi
                         }
                     }
                     else if rid == "PCAP-SEC-007" { tgs.push("attack.t1105") }
+                    else if rid == "PCAP-SEC-008" { tgs.push("integrity"); tgs.push("framing"); tgs.push("anti-forensics") }
                     else if rid == "PCAP-SEC-009" { tgs.push("attack.t1557.002") }
                     else if rid == "PCAP-SEC-010" { tgs.push("attack.t1048.003"); tgs.push("attack.exfiltration") }
                     else if rid == "PCAP-SEC-011" { tgs.push("attack.t1210"); tgs.push("attack.lateral-movement"); tgs.push("smb") }
