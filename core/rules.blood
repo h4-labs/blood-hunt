@@ -76,7 +76,7 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             id: "HUNT-CORR-011", title: "Binary Loader Hijack / Opaque Payload + Execution or C2 Chain"
             severity: .Critical
             tags: ["kill-chain", "binary", "supply-chain", "attack.persistence", "attack.defense-evasion", "attack.t1574.006", "attack.t1027"]
-            description: "Combines bloodray/blood-sbom dynamic loader flags (`DT_FLAGS_1` `DF_1_INITFIRST`/`DF_1_INTERPOSE`), pre-entry constructors, weak/re-exported dylibs, or encrypted Mach-O payloads with runtime execution or C2 telemetry."
+            description: "Combines bloodray/blood-sbom dynamic loader flags (`DT_FLAGS_1` `DF_1_INITFIRST`/`DF_1_INTERPOSE`), non-standard ELF `PT_INTERP` (`BRAY034`), pre-entry constructors, weak/re-exported dylibs, or encrypted Mach-O payloads with runtime execution or C2 telemetry."
             remediation: "Verify integrity and provenance of flagged native binaries, audit pre-entry constructors and interposition flags, and inspect host execution and egress logs."
         },
         CorrRuleDoc {
@@ -125,7 +125,7 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             id: "HUNT-CORR-018", title: "PE Binary Hardening Bypass / Unstripped Symbols + Payload or Execution Chain"
             severity: .High
             tags: ["kill-chain", "binary", "pe", "attack.defense-evasion", "cwe-540", "cwe-506"]
-            description: "Combines bloodray/blood-sbom PE hardening anomalies (`BRAY028`/`BSBOM-BIN-006` unstripped COFF symbols, `BRAY029` ASLR without base relocations, `BSBOM-BIN-007` TLS pre-entry surface) with payload, loader, or execution telemetry."
+            description: "Combines bloodray/blood-sbom PE hardening anomalies (`BRAY028`/`BSBOM-BIN-006` unstripped COFF symbols, `BRAY029` ASLR without base relocations, `BRAY033` entry point in writable or non-executable section, `BSBOM-BIN-007` TLS pre-entry surface) with payload, loader, or execution telemetry."
             remediation: "Strip debug/COFF symbols before distribution, rebuild with valid base relocations (`/DYNAMICBASE` + `.reloc`), and audit TLS callbacks plus runtime execution alerts."
         },
         CorrRuleDoc {
@@ -167,7 +167,7 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             id: "HUNT-CORR-024", title: "ELF SHT_GNU_HASH / Mach-O Upward-Lazy Dylib / Binary Hardening Gap + Loader Chain"
             severity: .High
             tags: ["kill-chain", "binary", "supply-chain", "attack.persistence", "attack.t1574.006", "cwe-427"]
-            description: "Combines `bloodray` `BRAY031` (`SHT_GNU_HASH` / `LC_LOAD_UPWARD_DYLIB` / `LC_LAZY_LOAD_DYLIB`) or `blood-sbom` `BSBOM-BIN-008`/`009` (`DYNAMIC_BASE` without `.reloc`, traversal `.gnu_debuglink`) with loader flags, defense evasion, or runtime execution."
+            description: "Combines `bloodray` `BRAY031`/`BRAY034` (`SHT_GNU_HASH` / `LC_LOAD_UPWARD_DYLIB` / `LC_LAZY_LOAD_DYLIB` / unsafe `PT_INTERP`) or `blood-sbom` `BSBOM-BIN-008`/`009` (`DYNAMIC_BASE` without `.reloc`, traversal `.gnu_debuglink`) with loader flags, defense evasion, or runtime execution."
             remediation: "Verify dylib search paths and symbol tables, rebuild PE images with `.reloc`, strip untrusted `.gnu_debuglink` references, and inspect runtime loader telemetry."
         },
         CorrRuleDoc {

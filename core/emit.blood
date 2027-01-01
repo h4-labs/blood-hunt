@@ -62,7 +62,11 @@ pub fn emit_summary(r: HuntReport) -> str {
     let out = std.bytes.Bytes.with_capacity(1024u64)
     out.push_str("blood-hunt ${VERSION} | Scope: ${r.scope} | Risk: ${r.risk_score}/100 (Grade ${r.risk_grade})\n")
     let all_tools = std.text.join(r.tools_seen, ",")
-    out.push_str("Ingested: findings=${r.total_findings} tools=${all_tools} correlations=${r.correlations.len()} timeline=${r.timeline.len()}\n")
+    out.push_str("Ingested: findings=${r.total_findings} tools=${all_tools} correlations=${r.correlations.len()} tactics=${r.tactic_span}/12 depth=${r.progression_depth} timeline=${r.timeline.len()}\n")
+    if r.entity_risks.len() > 0u64 {
+        let top = r.entity_risks[0]
+        out.push_str("Top entity: ${top.entity} (score=${top.score}/100 grade=${top.risk_grade} stages=${top.stages_hit}/12 corr=${top.correlations_count})\n")
+    }
     if r.suppressed_findings > 0u64 || r.baseline_suppressed > 0u64 {
         out.push_str("Suppressed: findings=${r.suppressed_findings} baseline_correlations=${r.baseline_suppressed}\n")
     }
@@ -86,7 +90,7 @@ pub fn emit_json(r: HuntReport) -> str {
     push_json_str(mut out, r.scope)
     out.push_str(",\"risk_score\":${r.risk_score},\"risk_grade\":")
     push_json_str(mut out, r.risk_grade)
-    out.push_str(",\"total_findings\":${r.total_findings},\"tools\":[")
+    out.push_str(",\"total_findings\":${r.total_findings},\"tactic_span\":${r.tactic_span},\"progression_depth\":${r.progression_depth},\"tools\":[")
     for i in 0u64..r.tools_seen.len() { if i > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, r.tools_seen[i]) }
     out.push_str("],\"excluded_tools\":[")
     for i in 0u64..r.excluded_tools.len() { if i > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, r.excluded_tools[i]) }
@@ -150,6 +154,36 @@ pub fn emit_json(r: HuntReport) -> str {
     }
     out.push_str("],\"warnings\":[")
     for i in 0u64..r.warnings.len() { if i > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, r.warnings[i]) }
+    out.push_str("],\"kill_chain_phases\":[")
+    for i in 0u64..r.phases.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let p = r.phases[i]
+        out.push_str("{\"stage_index\":${p.stage_index},\"tactic\":")
+        push_json_str(mut out, p.tactic)
+        out.push_str(",\"label\":")
+        push_json_str(mut out, p.label)
+        out.push_str(",\"hits\":${p.hits},\"max_severity\":")
+        push_json_str(mut out, severity_str(p.max_severity))
+        out.push_str(",\"tools\":[")
+        for ti in 0u64..p.tools.len() { if ti > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, p.tools[ti]) }
+        out.push_str("],\"rule_ids\":[")
+        for ri in 0u64..p.rule_ids.len() { if ri > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, p.rule_ids[ri]) }
+        out.push_str("]}")
+    }
+    out.push_str("],\"entity_risks\":[")
+    for i in 0u64..r.entity_risks.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let er = r.entity_risks[i]
+        out.push_str("{\"entity\":")
+        push_json_str(mut out, er.entity)
+        out.push_str(",\"score\":${er.score},\"risk_grade\":")
+        push_json_str(mut out, er.risk_grade)
+        out.push_str(",\"findings_count\":${er.findings_count},\"correlations_count\":${er.correlations_count},\"stages_hit\":${er.stages_hit},\"tools\":[")
+        for ti in 0u64..er.tools.len() { if ti > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, er.tools[ti]) }
+        out.push_str("],\"top_rules\":[")
+        for ri in 0u64..er.top_rules.len() { if ri > 0u64 { out.push_byte(44u8) }; push_json_str(mut out, er.top_rules[ri]) }
+        out.push_str("]}")
+    }
     out.push_str("]}")
     std.text.from_utf8_lossy(out.view_of())
 }
@@ -236,6 +270,7 @@ pub fn emit_markdown(r: HuntReport) -> str {
     out.push_str("- **Risk Score:** `${r.risk_score}/100` (Grade `${r.risk_grade}`)\n")
     out.push_str("- **Findings Ingested:** `${r.total_findings}` across `${r.tools_seen.len()}` tool(s)\n")
     out.push_str("- **Correlated Chains:** `${r.correlations.len()}`\n")
+    out.push_str("- **Kill-Chain Progression:** `${r.tactic_span}/12` stages (depth `${r.progression_depth}`)\n")
     if r.suppressed_findings > 0u64 || r.baseline_suppressed > 0u64 {
         out.push_str("- **Suppressed:** `${r.suppressed_findings}` finding(s), `${r.baseline_suppressed}` baselined correlation(s)\n")
     }
@@ -250,6 +285,18 @@ pub fn emit_markdown(r: HuntReport) -> str {
             let cen = std.text.join(c.entities, ", ")
             let ce = std.text.join(c.evidence, "; ")
             out.push_str("| `${c.rule_id}` | `${severity_str(c.severity)}` | `${c.confidence}` | ${c.title} | ${ct} | ${cen} | ${ce} |\n")
+        }
+    }
+    if r.phases.len() > 0u64 {
+        out.push_str("\n## Kill-Chain Tactic Progression\n\n| Stage | Tactic | Max Sev | Hits | Tools | Rules |\n|---|---|---|---|---|---|\n")
+        for p in r.phases {
+            out.push_str("| `${p.stage_index + 1u8}` | `${p.tactic}` | `${severity_str(p.max_severity)}` | `${p.hits}` | ${std.text.join(p.tools, ", ")} | ${std.text.join(p.rule_ids, ", ")} |\n")
+        }
+    }
+    if r.entity_risks.len() > 0u64 {
+        out.push_str("\n## Entity Blast-Radius Ranking\n\n| Entity | Score | Grade | Stages | Corrs | Findings | Top Rules |\n|---|---|---|---|---|---|---|\n")
+        for er in r.entity_risks {
+            out.push_str("| `${er.entity}` | `${er.score}/100` | `${er.risk_grade}` | `${er.stages_hit}/12` | `${er.correlations_count}` | `${er.findings_count}` | ${std.text.join(er.top_rules, ", ")} |\n")
         }
     }
     if r.timeline.len() > 0u64 {
@@ -448,8 +495,19 @@ pub fn emit_html(r: HuntReport) -> str {
     out.push_str("<div class=\"kpi\"><div class=\"l\">Findings</div><div class=\"v\">${r.total_findings}</div></div>")
     out.push_str("<div class=\"kpi\"><div class=\"l\">Tools</div><div class=\"v\">${r.tools_seen.len()}</div></div>")
     out.push_str("<div class=\"kpi\"><div class=\"l\">Correlations</div><div class=\"v\">${r.correlations.len()}</div></div>")
-    out.push_str("</div><h2>Kill-Chain Attack Graph</h2>")
+    out.push_str("<div class=\"kpi\"><div class=\"l\">Tactic Stages</div><div class=\"v\">${r.tactic_span}/12</div></div>")
+    out.push_str("</div><h2>Kill-Chain Tactic Progression</h2>")
+    emit_tactic_matrix_svg(mut out, r)
+    out.push_str("<h2>Kill-Chain Attack Graph</h2>")
     emit_kill_chain_svg(mut out, r)
+    if r.entity_risks.len() > 0u64 {
+        out.push_str("<h2>Entity Blast-Radius Ranking</h2><table><thead><tr><th>Entity</th><th>Score</th><th>Grade</th><th>Stages</th><th>Corrs</th><th>Findings</th><th>Tools</th><th>Top Rules</th></tr></thead><tbody>")
+        for er in r.entity_risks {
+            let cls = if er.score >= 80u64 { "critical" } else if er.score >= 60u64 { "high" } else if er.score >= 40u64 { "medium" } else { "low" }
+            out.push_str("<tr><td>${html_escape(er.entity)}</td><td class=\"${cls}\">${er.score}/100</td><td>${html_escape(er.risk_grade)}</td><td>${er.stages_hit}/12</td><td>${er.correlations_count}</td><td>${er.findings_count}</td><td>${html_escape(std.text.join(er.tools, ", "))}</td><td>${html_escape(std.text.join(er.top_rules, ", "))}</td></tr>")
+        }
+        out.push_str("</tbody></table>")
+    }
     out.push_str("<h2>Correlated Kill Chains</h2><table><thead><tr><th>Rule</th><th>Sev</th><th>Conf</th><th>Title</th><th>Tools</th><th>Entities</th><th>Evidence</th><th>Remediation</th></tr></thead><tbody>")
     for c in r.correlations {
         let sv = severity_str(c.severity)
@@ -462,6 +520,18 @@ pub fn emit_html(r: HuntReport) -> str {
             out.push_str("<tr><td>${html_escape(d.source_file)}</td><td>${html_escape(d.tool_hint)}</td><td>${d.bytes}</td><td>${d.findings_count}</td><td>${html_escape(d.sha256)}</td></tr>")
         }
         out.push_str("</tbody></table>")
+    }
+    if r.phases.len() > 0u64 {
+        out.push_str("\n## Kill-Chain Tactic Progression\n\n| Stage | Tactic | Max Sev | Hits | Tools | Rules |\n|---|---|---|---|---|---|\n")
+        for p in r.phases {
+            out.push_str("| `${p.stage_index + 1u8}` | `${p.tactic}` | `${severity_str(p.max_severity)}` | `${p.hits}` | ${std.text.join(p.tools, ", ")} | ${std.text.join(p.rule_ids, ", ")} |\n")
+        }
+    }
+    if r.entity_risks.len() > 0u64 {
+        out.push_str("\n## Entity Blast-Radius Ranking\n\n| Entity | Score | Grade | Stages | Corrs | Findings | Top Rules |\n|---|---|---|---|---|---|---|\n")
+        for er in r.entity_risks {
+            out.push_str("| `${er.entity}` | `${er.score}/100` | `${er.risk_grade}` | `${er.stages_hit}/12` | `${er.correlations_count}` | `${er.findings_count}` | ${std.text.join(er.top_rules, ", ")} |\n")
+        }
     }
     if r.timeline.len() > 0u64 {
         out.push_str("<h2>Chronological Timeline (ISO-8601)</h2><table><thead><tr><th>Timestamp</th><th>Tool</th><th>Rule</th><th>Sev</th><th>Entity</th><th>Message</th></tr></thead><tbody>")
@@ -550,10 +620,17 @@ pub fn emit_navigator_json(r: HuntReport) -> str {
     }
     for c in r.correlations {
         let rk = severity_rank(c.severity)
-        let primary_tool = if c.tools.len() > 0u64 { c.tools[0] } else { "blood-hunt" }
         for tg in c.tags {
             match extract_attack_technique_id(tg) {
-                .Some(tid) => nav_record(tid, rk, primary_tool, c.rule_id, mut order, mut sev_map, mut tool_map, mut rule_map)
+                .Some(tid) => {
+                    if c.tools.len() > 0u64 {
+                        for tn in c.tools {
+                            nav_record(tid, rk, tn, c.rule_id, mut order, mut sev_map, mut tool_map, mut rule_map)
+                        }
+                    } else {
+                        nav_record(tid, rk, "blood-hunt", c.rule_id, mut order, mut sev_map, mut tool_map, mut rule_map)
+                    }
+                }
                 .None => {}
             }
         }

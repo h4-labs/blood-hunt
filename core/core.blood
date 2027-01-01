@@ -13,7 +13,8 @@ pub fn render_report(r: HuntReport, fmt: str) -> Result<str, str> {
         "html" => .Ok(emit_html(r))
         "custody" => .Ok(emit_custody_json(r))
         "navigator" => .Ok(emit_navigator_json(r))
-        _ => .Err("unsupported format '$fmt' (expected summary|json|sarif|md|mermaid|csv|html|custody|navigator)")
+        "tactics" => .Ok(emit_tactics_json(r))
+        _ => .Err("unsupported format '$fmt' (expected summary|json|sarif|md|mermaid|csv|html|custody|navigator|tactics)")
     }
 }
 

@@ -165,7 +165,7 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             push_unique_str(mut cloud_sec_tools, f.tool)
             push_unique_str(mut cloud_sec_ents, f.entity)
         }
-        if f.rule_id == "BRAY022" || f.rule_id == "BRAY024" || f.rule_id == "BRAY025" || f.rule_id == "BRAY026" || f.rule_id == "BSBOM-BIN-004" || f.rule_id == "BSBOM-BIN-005" || f.rule_id == "BYARA-037" || f.rule_id == "BYARA-039" {
+        if f.rule_id == "BRAY022" || f.rule_id == "BRAY024" || f.rule_id == "BRAY025" || f.rule_id == "BRAY026" || f.rule_id == "BRAY034" || f.rule_id == "BSBOM-BIN-004" || f.rule_id == "BSBOM-BIN-005" || f.rule_id == "BYARA-037" || f.rule_id == "BYARA-039" {
             if loader_ev.len() < 8u64 { push_unique_str(mut loader_ev, lbl) }
             push_unique_str(mut loader_tools, f.tool)
             push_unique_str(mut loader_ents, f.entity)
@@ -210,7 +210,7 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             push_unique_str(mut browser_pth_tools, f.tool)
             push_unique_str(mut browser_pth_ents, f.entity)
         }
-        if f.rule_id == "BRAY028" || f.rule_id == "BRAY029" || f.rule_id == "BSBOM-BIN-006" || f.rule_id == "BSBOM-BIN-007" {
+        if f.rule_id == "BRAY028" || f.rule_id == "BRAY029" || f.rule_id == "BRAY033" || f.rule_id == "BSBOM-BIN-006" || f.rule_id == "BSBOM-BIN-007" {
             if pe_hard_ev.len() < 8u64 { push_unique_str(mut pe_hard_ev, lbl) }
             push_unique_str(mut pe_hard_tools, f.tool)
             push_unique_str(mut pe_hard_ents, f.entity)
@@ -240,7 +240,7 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             push_unique_str(mut agent_mcp_tools, f.tool)
             push_unique_str(mut agent_mcp_ents, f.entity)
         }
-        if f.rule_id == "BRAY031" || f.rule_id == "BRAY032" || f.rule_id == "BSBOM-BIN-008" || f.rule_id == "BSBOM-BIN-009" || f.rule_id == "BSBOM-BIN-010" || f.rule_id == "BSBOM-BIN-011" || f.rule_id == "BYARA-052" {
+        if f.rule_id == "BRAY031" || f.rule_id == "BRAY032" || f.rule_id == "BRAY034" || f.rule_id == "BSBOM-BIN-008" || f.rule_id == "BSBOM-BIN-009" || f.rule_id == "BSBOM-BIN-010" || f.rule_id == "BSBOM-BIN-011" || f.rule_id == "BYARA-052" {
             if gnu_dylib_ev.len() < 8u64 { push_unique_str(mut gnu_dylib_ev, lbl) }
             push_unique_str(mut gnu_dylib_tools, f.tool)
             push_unique_str(mut gnu_dylib_ents, f.entity)
@@ -732,6 +732,7 @@ pub fn apply_baseline_json(mut r: HuntReport, baseline_bytes: [u8]) -> Result<u6
     let raw_score = if r.correlations.len() == 0u64 && dropped > 0u64 { 0u64 } else { base_pts + corr_pts }
     r.risk_score = if raw_score > 100u64 { 100u64 } else { raw_score }
     r.risk_grade = compute_grade(r.risk_score)
+    recompute_report_analytics(mut r)
     .Ok(dropped)
 }
 
@@ -817,11 +818,13 @@ pub fn correlate_findings_full(findings: Vec<HuntFinding>, warnings: Vec<str>, s
     let sorted_digests = sort_digests_canonical(digests.view_of())
     let bundle_sha = compute_bundle_sha256(sorted_digests.view_of())
 
-    HuntReport {
+    let rep = HuntReport {
         scope: scope_mode
         risk_score: final_score
         risk_grade: compute_grade(final_score)
         total_findings: kept.len()
+        tactic_span: 0u64
+        progression_depth: 0u64
         tools_seen: tools_seen
         excluded_tools: excl_clean
         excluded_rules: excl_rules_clean
@@ -829,11 +832,15 @@ pub fn correlate_findings_full(findings: Vec<HuntFinding>, warnings: Vec<str>, s
         baseline_suppressed: 0u64
         bundle_sha256: bundle_sha
         evidence_digests: sorted_digests
+        phases: []
+        entity_risks: []
         findings: kept.clone()
         correlations: corrs
         timeline: build_sorted_timeline(kept.view_of())
         warnings: warnings.clone()
     }
+    recompute_report_analytics(mut rep)
+    rep
 }
 
 pub fn correlate_findings_with_custody(findings: Vec<HuntFinding>, warnings: Vec<str>, scope_in: str, excluded_tools: [str], digests: Vec<EvidenceDigest>) -> HuntReport {
