@@ -3,7 +3,7 @@ set -euo pipefail
 
 OUT_DIR="${1:-./suite-audit-out}"
 BIN_DIR="${OUT_DIR}/bin"
-mkdir -p "$BIN_DIR" "$OUT_DIR/reports" "$OUT_DIR/diffs" "$OUT_DIR/fixtures/bt-a" "$OUT_DIR/fixtures/bt-b"
+mkdir -p "$BIN_DIR" "$OUT_DIR/reports" "$OUT_DIR/diffs" "$OUT_DIR/fixtures/bt-a" "$OUT_DIR/fixtures/bt-b" "$OUT_DIR/fixtures/atap-a" "$OUT_DIR/fixtures/atap-b"
 
 fetch_blood_tool() {
   local repo="$1" tag="$2" bin="$3"
@@ -33,25 +33,42 @@ fetch_bundletrace() {
   rm -rf "$tmp"
 }
 
+fetch_go_tool() {
+  local repo="$1" tag="$2" bin="$3"
+  local arch="linux_amd64"
+  [ "$(uname -m)" = "aarch64" ] && arch="linux_arm64"
+  local asset="${bin}_${tag}_${arch}"
+  local base="https://github.com/h4-labs/${repo}/releases/download/${tag}"
+  local tmp
+  tmp=$(mktemp -d)
+  curl -fsSL "${base}/${asset}" -o "${tmp}/${asset}"
+  curl -fsSL "${base}/SHA256SUMS.txt" -o "${tmp}/SHA256SUMS.txt"
+  (cd "$tmp" && grep "  ${asset}$" SHA256SUMS.txt | sha256sum -c -)
+  install -m 0755 "${tmp}/${asset}" "${BIN_DIR}/${bin}"
+  rm -rf "$tmp"
+}
+
 fetch_blood_tool blood-sbom v1.9.0  blood-sbom
 fetch_blood_tool bloodray   v9.2.1  bloodray
 fetch_blood_tool blood-evtx v0.13.0 blood-evtx
 fetch_blood_tool blood-pcap v0.13.0 blood-pcap
 fetch_blood_tool blood-yara v0.12.0 blood-yara
-fetch_blood_tool blood-hunt v2.6.0  blood-hunt
+fetch_blood_tool blood-hunt v2.7.0  blood-hunt
 if [ "$(uname -m)" = "x86_64" ]; then
   fetch_bundletrace v0.17.0
 else
   echo "suite_audit: bundletrace prebuilt Linux binary requires x86_64" >&2
   exit 1
 fi
+fetch_go_tool agentir  v0.13.0 agentir
+fetch_go_tool agenttap v0.15.0 agenttap
 
 # Scan the real blood-hunt Linux ELF64 binary with blood-sbom, bloodray, and blood-yara
 "${BIN_DIR}/blood-sbom" scan "${BIN_DIR}/blood-hunt" --format sarif > "$OUT_DIR/reports/blood-hunt-sbom.sarif"
 "${BIN_DIR}/bloodray"   dossier "${BIN_DIR}/blood-hunt" --format json > "$OUT_DIR/reports/blood-hunt-bloodray.json"
 "${BIN_DIR}/blood-yara" scan "${BIN_DIR}/blood-hunt" --format json > "$OUT_DIR/reports/blood-hunt-yara.json"
 
-# Generate minimal deterministic EVTX, PCAP, and JS bundle fixtures for 6-domain E2E proof
+# Generate minimal deterministic EVTX, PCAP, JS bundle, and MCP config fixtures for 8-domain E2E proof
 python3 - "$OUT_DIR/fixtures" <<'PYEOF'
 import struct, sys, zlib
 from pathlib import Path
@@ -93,6 +110,9 @@ PYEOF
 "${BIN_DIR}/blood-sbom" scan "${BIN_DIR}/blood-yara" --format json > "$OUT_DIR/reports/blood-yara-sbom.json"
 "${BIN_DIR}/blood-sbom" scan "${BIN_DIR}/blood-hunt" --format json > "$OUT_DIR/reports/blood-hunt-sbom.json"
 "${BIN_DIR}/blood-yara" scan "${BIN_DIR}/blood-yara" --format json > "$OUT_DIR/reports/blood-yara-self.json"
+"${BIN_DIR}/agentir"    demo --json > "$OUT_DIR/reports/agentir-case.json"
+"${BIN_DIR}/agenttap"   scan --no-home --path "${OUT_DIR}/fixtures/atap-a" --format json > "$OUT_DIR/reports/agenttap-a.json"
+"${BIN_DIR}/agenttap"   scan --no-home --path "${OUT_DIR}/fixtures/atap-b" --format json > "$OUT_DIR/reports/agenttap-b.json"
 
 REPORTS=(
   "$OUT_DIR/reports/blood-hunt-sbom.sarif"
@@ -112,13 +132,15 @@ REPORTS=(
 "${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format attack-graph-svg > "$OUT_DIR/attack-graph.svg"
 "${BIN_DIR}/blood-hunt" correlate "${REPORTS[@]}" --scope entity --format junit            > "$OUT_DIR/junit.xml"
 
-# Generate all 6 real differential proofs and evaluate the 6-domain Gate Matrix
+# Generate all 8 real differential proofs and evaluate the 8-domain Gate Matrix
 "${BIN_DIR}/bloodray"    taint-diff "${BIN_DIR}/blood-yara" "${BIN_DIR}/blood-hunt" --count 3 --format json > "$OUT_DIR/diffs/taint-diff.json"
 "${BIN_DIR}/blood-sbom"  diff "$OUT_DIR/reports/blood-yara-sbom.json" "$OUT_DIR/reports/blood-hunt-sbom.json" --format json > "$OUT_DIR/diffs/sbom-diff.json"
 "${BIN_DIR}/blood-evtx"  diff "$OUT_DIR/reports/sample-evtx.json" "$OUT_DIR/reports/sample-evtx.json" --format json > "$OUT_DIR/diffs/evtx-diff.json"
 "${BIN_DIR}/blood-pcap"  diff "$OUT_DIR/reports/sample-pcap.json" "$OUT_DIR/reports/sample-pcap.json" --format json > "$OUT_DIR/diffs/pcap-diff.json"
 "${BIN_DIR}/blood-yara"  diff "$OUT_DIR/reports/blood-yara-self.json" "$OUT_DIR/reports/blood-hunt-yara.json" --format json > "$OUT_DIR/diffs/yara-diff.json"
 "${BIN_DIR}/bundletrace" diff "$OUT_DIR/fixtures/bt-a" "$OUT_DIR/fixtures/bt-b" --format json > "$OUT_DIR/diffs/bt-diff.json"
+"${BIN_DIR}/agentir"     diff "$OUT_DIR/reports/agentir-case.json" "$OUT_DIR/reports/agentir-case.json" --format json > "$OUT_DIR/diffs/agentir-diff.json"
+"${BIN_DIR}/agenttap"    diff "$OUT_DIR/reports/agenttap-a.json" "$OUT_DIR/reports/agenttap-b.json" --format json > "$OUT_DIR/diffs/agenttap-diff.json"
 
 DIFFS=(
   "$OUT_DIR/diffs/taint-diff.json"
@@ -127,6 +149,8 @@ DIFFS=(
   "$OUT_DIR/diffs/pcap-diff.json"
   "$OUT_DIR/diffs/yara-diff.json"
   "$OUT_DIR/diffs/bt-diff.json"
+  "$OUT_DIR/diffs/agentir-diff.json"
+  "$OUT_DIR/diffs/agenttap-diff.json"
 )
 set +e
 "${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --fail-on-regression --format summary > "$OUT_DIR/matrix-summary.txt"
@@ -150,15 +174,15 @@ from pathlib import Path
 d = Path(sys.argv[1])
 mj = json.loads((d / "matrix.json").read_text(encoding="utf-8"))
 assert mj["schema"] == "blood-hunt-diff-matrix/v1"
-assert mj["coverage"] == "full" and mj["domains_reported"] == 6 and mj["domains_missing"] == 0
+assert mj["coverage"] == "full" and mj["domains_reported"] == 8 and mj["domains_missing"] == 0
 ms = json.loads((d / "matrix.sarif").read_text(encoding="utf-8"))
 assert ms["version"] == "2.1.0" and len(ms["runs"][0]["tool"]["driver"]["rules"]) == 3
 svg_txt = (d / "matrix.svg").read_text(encoding="utf-8")
 assert "<script" not in svg_txt.lower()
 assert ET.fromstring(svg_txt).tag.endswith("svg")
 jt = ET.fromstring((d / "matrix.junit.xml").read_text(encoding="utf-8"))
-assert jt.tag == "testsuites" and jt.attrib["tests"] == "6"
-print(f"suite_audit: verified 6/6 matrix gate={mj['gate_verdict']} score={mj['composite_score']}/1000")
+assert jt.tag == "testsuites" and jt.attrib["tests"] == "8"
+print(f"suite_audit: verified 8/8 matrix gate={mj['gate_verdict']} score={mj['composite_score']}/1000")
 PYEOF
 
 cat "$OUT_DIR/summary.txt"

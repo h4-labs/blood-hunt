@@ -507,7 +507,7 @@ test "v1.6.0 ingests SARIF 2.1.0 codeFlows and bloodray-taint/v1 witness chains"
 }
 
 test "v1.7.0 HUNT-CORR-029 and HUNT-CORR-030 cross-tool correlation" {
-    assert builtin_corr_rules().len() == 35u64
+    assert builtin_corr_rules().len() == 36u64
 
     let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"dc01.evtx\",\"sigma_hits\":[{\"rule_id\":\"001a2b3c-4886-4000-8000-000000000031\",\"title\":\"ADCS SAN\",\"level\":\"high\",\"computer\":\"DC01\",\"tags\":[\"attack.t1649\"]}]}")
     let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"dc01.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-031\",\"severity\":\"medium\",\"src_ip\":\"DC01\",\"message\":\"DoH\"},{\"rule_id\":\"PCAP-SEC-033\",\"severity\":\"high\",\"src_ip\":\"DC01\",\"message\":\"ALPN\"}]}")
@@ -752,9 +752,9 @@ test "v2.4.0 6-domain gate matrix enforces anti-forgery, require_all, XSS escapi
     }
     assert m_json.contains("\"schema\":\"blood-hunt-diff-matrix/v1\"")
     assert m_json.contains("\"gate_verdict\":\"BLOCK\"")
-    assert m_json.contains("\"coverage\":\"full\"")
+    assert m_json.contains("\"coverage\":\"partial\"")
     assert m_json.contains("\"domains_reported\":6")
-    assert m_json.contains("\"domains_missing\":0")
+    assert m_json.contains("\"domains_missing\":2")
 
     // Forged verdict="remediated" with introduced_count=1, RWX 0->1, and ipc_regressions MUST stay BLOCK
     let e_forged = match dm_parse_entry(std.bytes.of_str(e_js).view_of(), "evtx.json") { .Ok(v) => v, .Err(_) => { assert false; return } }
@@ -768,7 +768,7 @@ test "v2.4.0 6-domain gate matrix enforces anti-forgery, require_all, XSS escapi
         .Ok(s) => s
         .Err(_) => { assert false; return }
     }
-    assert m_svg.contains("aria-label=\"6-domain security gate matrix\"")
+    assert m_svg.contains("aria-label=\"8-domain security gate matrix\"")
     assert m_svg.contains("data-gate=\"BLOCK\"")
     assert m_svg.contains("data-domain=\"bundle-asar\"")
     assert m_svg.contains("&lt;script&gt;alert(1)&lt;/script&gt;")
@@ -797,7 +797,7 @@ test "v2.4.0 6-domain gate matrix enforces anti-forgery, require_all, XSS escapi
         .Ok(s) => s
         .Err(_) => { assert false; return }
     }
-    assert p_strict.contains("\"gate_verdict\":\"BLOCK\"") && p_strict.contains("\"domains_missing\":5")
+    assert p_strict.contains("\"gate_verdict\":\"BLOCK\"") && p_strict.contains("\"domains_missing\":7")
     let p_lax = match diff_matrix_bundle_bytes(std.bytes.of_str(t_js).view_of(), "json") {
         .Ok(s) => s
         .Err(_) => { assert false; return }
@@ -812,7 +812,7 @@ test "v2.4.0 6-domain gate matrix enforces anti-forgery, require_all, XSS escapi
 test "v2.4.0 diff matrix conservation and score monotonicity hold across random subsets" (seed: u64, mut random: std.Tape) {
     let entries: Vec<DomainDiffEntry> = []
     let has_reg = false
-    for i in 0u64..6u64 {
+    for i in 0u64..8u64 {
         if random.pick(2u64) == 0u64 { continue }
         let sl = dm_core_slot(i)
         let intro = random.pick(4u64)
@@ -831,7 +831,7 @@ test "v2.4.0 diff matrix conservation and score monotonicity hold across random 
     }
     let req_all = random.pick(2u64) == 1u64
     let m = build_diff_matrix(entries, [], req_all)
-    assert m.domains_reported + m.domains_missing == 6u64
+    assert m.domains_reported + m.domains_missing == 8u64
     assert m.domains_regressed + m.domains_improved + m.domains_clear == m.domains_reported
     assert m.composite_score <= 1000u64 && m.composite_score >= m.max_score
     let want_block = has_reg || (req_all && m.domains_missing > 0u64)
@@ -871,7 +871,7 @@ test "v2.6.0 diff-matrix SARIF 2.1.0, JUnit XML, verdict_overridden anti-forgery
         .Err(_) => { assert false; return }
     }
     assert junit.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
-    assert junit.contains("tests=\"6\" failures=\"1\" errors=\"0\" skipped=\"4\"")
+    assert junit.contains("tests=\"8\" failures=\"1\" errors=\"0\" skipped=\"6\"")
     assert junit.contains("type=\"verdict_tampered\"")
     assert junit.contains("&lt;script&gt;alert(1)&lt;/script&gt;&amp;&quot;&apos;")
     assert !junit.contains("<script>")
@@ -880,7 +880,7 @@ test "v2.6.0 diff-matrix SARIF 2.1.0, JUnit XML, verdict_overridden anti-forgery
         .Ok(s) => s
         .Err(_) => { assert false; return }
     }
-    assert junit_strict.contains("tests=\"6\" failures=\"5\" errors=\"0\" skipped=\"0\"")
+    assert junit_strict.contains("tests=\"8\" failures=\"7\" errors=\"0\" skipped=\"0\"")
     assert junit_strict.contains("type=\"missing_required\"")
 
     let ms = emit_diff_matrix_summary(build_diff_matrix([
@@ -889,4 +889,29 @@ test "v2.6.0 diff-matrix SARIF 2.1.0, JUnit XML, verdict_overridden anti-forgery
     assert ms.contains("[TAMPERED: claimed=remediated]")
 
     assert !check_diff_matrix_export_model(true).violated && check_diff_matrix_export_model(false).violated
+}
+
+test "v2.7.0 8-domain gate matrix ingests agentir-diff/v1 and agenttap-diff/v1 and fires HUNT-CORR-036" {
+    let air_js = "{\"schema\":\"agentir-diff/v1\",\"base\":\"a.json\",\"head\":\"b.json\",\"verdict\":\"remediated\",\"regression_score\":0,\"introduced_count\":1,\"fixed_count\":0,\"persisted_count\":0,\"new_secrets_count\":1,\"carved_deleted_delta\":[0,2],\"sealed_delta\":[0,0],\"items\":[{\"state\":\"introduced\",\"category\":\"secret\",\"rule_id\":\"AGENTIR-SECRET-REDACTED\",\"severity\":\"critical\",\"agent\":\"claude_code\",\"label\":\"Redacted secret <script>\"}]}"
+    let atap_js = "{\"schema\":\"agenttap-diff/v1\",\"base\":\"s1.json\",\"head\":\"s2.json\",\"verdict\":\"regressed\",\"regression_score\":100,\"introduced_count\":1,\"fixed_count\":0,\"persisted_count\":0,\"new_servers_count\":1,\"removed_servers_count\":0,\"items\":[{\"state\":\"introduced\",\"category\":\"server\",\"rule_id\":\"ATAP-SRV-NEW\",\"severity\":\"medium\",\"client\":\"Cursor\",\"label\":\"Unwrapped MCP server shell\"}]}"
+    let t_js = "{\"schema\":\"bloodray-taint-diff/v1\",\"path_a\":\"a.elf\",\"path_b\":\"b.elf\",\"verdict\":\"clear\",\"regression_score\":0,\"introduced_count\":0,\"fixed_count\":0,\"persisted_count\":0,\"flows\":[]}"
+    let s_js = "{\"base\":\"a\",\"head\":\"b\",\"net_new_caps_count\":0,\"widened_caps\":[],\"narrowed_caps\":[],\"new_ffi\":[],\"new_unaudited\":[],\"new_binary_imports\":[],\"new_high_findings\":[],\"removed_deps\":[]}"
+    let e_js = "{\"schema\":\"blood-evtx-diff/v1\",\"base\":\"a.evtx\",\"head\":\"b.evtx\",\"verdict\":\"clear\",\"regression_score\":0,\"introduced_count\":0,\"fixed_count\":0,\"persisted_count\":0,\"items\":[]}"
+    let p_js = "{\"schema\":\"blood-pcap-diff/v1\",\"base\":\"a.pcap\",\"head\":\"b.pcap\",\"verdict\":\"clear\",\"regression_score\":0,\"introduced_count\":0,\"fixed_count\":0,\"persisted_count\":0,\"new_ja4_count\":0,\"items\":[]}"
+    let y_js = "{\"schema\":\"blood-yara-diff/v1\",\"base\":\"a.bin\",\"head\":\"b.bin\",\"verdict\":\"clear\",\"regression_score\":0,\"introduced_count\":0,\"fixed_count\":0,\"persisted_count\":0,\"rwx_delta\":[0,0],\"high_entropy_delta\":[0,0],\"items\":[]}"
+    let bt_js = "{\"schema\":\"bundletrace-diff/v1\",\"before_target\":\"a\",\"after_target\":\"b\",\"verdict\":\"clear\",\"regression_score\":0,\"introduced_count\":0,\"fixed_count\":0,\"auth_changes\":[],\"ipc_regressions\":[],\"webmcp_changed\":[],\"crypto_regressions\":[],\"permissions_added\":[],\"findings_new\":[],\"findings_resolved\":[]}"
+
+    let b8 = "${t_js}\x1e${s_js}\x1e${e_js}\x1e${p_js}\x1e${y_js}\x1e${bt_js}\x1e${air_js}\x1e${atap_js}"
+    let mj = match diff_matrix_bundle_bytes(std.bytes.of_str(b8).view_of(), "json-strict") { .Ok(s) => s, .Err(_) => { assert false; return } }
+    assert mj.contains("\"coverage\":\"full\"") && mj.contains("\"domains_reported\":8") && mj.contains("\"domains_missing\":0") && mj.contains("\"gate_verdict\":\"BLOCK\"")
+    assert mj.contains("\"verdict_overridden\":true")
+    let svg = match diff_matrix_bundle_bytes(std.bytes.of_str(b8).view_of(), "svg") { .Ok(s) => s, .Err(_) => { assert false; return } }
+    assert svg.contains("data-domain=\"agent-dfir\"") && svg.contains("data-domain=\"agent-mcp\"") && svg.contains("&lt;script&gt;") && !svg.contains("<script")
+
+    let fs: Vec<HuntFinding> = []
+    let ws: Vec<str> = []
+    ingest_artifact_json(std.bytes.of_str(air_js).view_of(), "air.json", mut fs, mut ws)
+    ingest_artifact_json(std.bytes.of_str(atap_js).view_of(), "atap.json", mut fs, mut ws)
+    assert ws.len() == 0u64
+    assert has_corr(correlate_findings(fs, ws), "HUNT-CORR-036")
 }

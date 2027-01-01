@@ -245,7 +245,14 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             severity: .Critical
             tags: ["kill-chain", "bundletrace-diff", "regression", "supply-chain", "ai-agent", "attack.initial-access", "attack.t1195.002"]
             description: "Links a newly introduced `bundletrace-diff/v1` auth downgrade, IPC regression, WebMCP schema drift, weak crypto regression, permission expansion, or new finding with a concurrent regression in `blood-sbom`, `bloodray-taint-diff/v1`, `blood-evtx-diff/v1`, `blood-pcap-diff/v1`, or `blood-yara-diff/v1`."
-            remediation: "Block release promotion, review the regressed JS/ASAR/extension diff (IPC validation, auth scheme, WebMCP schema, permissions), roll back offending artifacts, and re-run the 6-domain gate matrix."
+            remediation: "Block release promotion, review the regressed JS/ASAR/extension diff (IPC validation, auth scheme, WebMCP schema, permissions), roll back offending artifacts, and re-run the 8-domain gate matrix."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-036", title: "AI-Agent Static/MCP Differential Regression + Cross-Domain Regression"
+            severity: .Critical
+            tags: ["kill-chain", "ai-agent", "mcp", "agentir-diff", "agenttap-diff", "regression", "attack.execution", "attack.t1059"]
+            description: "Links a newly introduced `agentir-diff/v1` (RAG poisoning, hooks, redacted secret) or `agenttap-diff/v1` (unwrapped MCP server, shadowing, policy finding) regression with another AI-agent or host/network/binary/supply-chain differential regression."
+            remediation: "Quarantine the modified agent config/hook or unwrapped MCP server, rotate any newly exposed credentials, verify remediation with `agentir diff` and `agenttap diff`, and re-run the 8-domain gate matrix."
         },
     ]
 }

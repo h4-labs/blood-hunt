@@ -335,7 +335,7 @@ pub fn check_diff_matrix_gate_model(enforce: bool) -> ModelResult {
         let m = build_diff_matrix(cs.0, [], cs.1)
         let obs_gate = if enforce { m.gate_verdict } else { "PASS" }
         if obs_gate != cs.2 { violated = true }
-        if m.domains_reported + m.domains_missing != 6u64 { violated = true }
+        if m.domains_reported + m.domains_missing != 8u64 { violated = true }
         if m.domains_regressed + m.domains_improved + m.domains_clear != m.domains_reported { violated = true }
         if m.composite_score > 1000u64 || m.composite_score < m.max_score { violated = true }
     }
@@ -369,8 +369,8 @@ pub fn check_diff_matrix_export_model(enforce: bool) -> ModelResult {
         let m = build_diff_matrix([forged.clone(), ok_d.clone()], [], req)
         let sarif = emit_diff_matrix_sarif(m)
         let junit = emit_diff_matrix_junit(m)
-        let want_fail = if req { "failures=\"5\"" } else { "failures=\"1\"" }
-        let want_skip = if req { "skipped=\"0\"" } else { "skipped=\"4\"" }
+        let want_fail = if req { "failures=\"7\"" } else { "failures=\"1\"" }
+        let want_skip = if req { "skipped=\"0\"" } else { "skipped=\"6\"" }
         let obs_fail = if enforce { junit } else { "failures=\"0\"" }
         if !sarif.contains("\"version\":\"2.1.0\"") || !sarif.contains("\"ruleId\":\"DM-REGRESSED\"") || !sarif.contains("\"ruleId\":\"DM-VERDICT-TAMPERED\"") {
             violated = true
