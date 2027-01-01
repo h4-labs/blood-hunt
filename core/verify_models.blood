@@ -225,3 +225,63 @@ pub fn check_attack_graph_tarjan_model(enforce: bool) -> ModelResult {
     }
     ModelResult { states_checked: states, violated: violated }
 }
+
+// Verifies GraphDiff conservation, antisymmetry, identity, and regression_score bounds.
+pub fn check_graph_diff_conservation_model(enforce: bool) -> ModelResult {
+    let states: u64 = 0u64
+    let violated = false
+
+    let empty_g = finalize_attack_graph([], [], false)
+
+    let a_nodes: Vec<AttackNode> = [
+        AttackNode { id: 0u64, key: "tool:blood-evtx", label: "blood-evtx", kind: "tool", tier: 0u8, stage_idx: -1i64, severity: .Info, weight: 10u64 }
+        AttackNode { id: 1u64, key: "entity:dc01", label: "dc01", kind: "entity", tier: 1u8, stage_idx: -1i64, severity: .High, weight: 40u64 }
+        AttackNode { id: 2u64, key: "rule:HUNT-CORR-001", label: "HUNT-CORR-001", kind: "rule", tier: 2u8, stage_idx: -1i64, severity: .High, weight: 60u64 }
+        AttackNode { id: 3u64, key: "stage:execution", label: "Execution", kind: "stage", tier: 3u8, stage_idx: 2i64, severity: .High, weight: 60u64 }
+    ]
+    let a_edges: Vec<AttackEdge> = [
+        AttackEdge { src: 0u64, dst: 1u64, kind: "observes", weight: 40u64 }
+        AttackEdge { src: 1u64, dst: 2u64, kind: "triggers", weight: 60u64 }
+        AttackEdge { src: 2u64, dst: 3u64, kind: "advances", weight: 60u64 }
+    ]
+    let g_a = finalize_attack_graph(a_nodes, a_edges, false)
+
+    let b_nodes: Vec<AttackNode> = [
+        AttackNode { id: 0u64, key: "tool:blood-evtx", label: "blood-evtx", kind: "tool", tier: 0u8, stage_idx: -1i64, severity: .Info, weight: 10u64 }
+        AttackNode { id: 1u64, key: "entity:dc01", label: "dc01", kind: "entity", tier: 1u8, stage_idx: -1i64, severity: .High, weight: 40u64 }
+        AttackNode { id: 2u64, key: "entity:ws02", label: "ws02", kind: "entity", tier: 1u8, stage_idx: -1i64, severity: .Medium, weight: 30u64 }
+    ]
+    let b_edges: Vec<AttackEdge> = [
+        AttackEdge { src: 0u64, dst: 1u64, kind: "observes", weight: 40u64 }
+        AttackEdge { src: 0u64, dst: 2u64, kind: "observes", weight: 30u64 }
+    ]
+    let g_b = finalize_attack_graph(b_nodes, b_edges, false)
+
+    let pairs: Vec<(AttackGraph, AttackGraph)> = [
+        (empty_g.clone(), empty_g.clone())
+        (g_a.clone(), g_a.clone())
+        (g_a.clone(), g_b.clone())
+        (g_b.clone(), g_a.clone())
+        (g_a.clone(), empty_g.clone())
+        (empty_g.clone(), g_b.clone())
+    ]
+    for p in pairs {
+        states += 1u64
+        let lhs = p.0
+        let rhs = p.1
+        let d1 = diff_attack_graphs(lhs, rhs)
+        let d2 = diff_attack_graphs(rhs, lhs)
+        let rep_rem = if enforce { d1.nodes_removed } else { d1.nodes_persisted }
+        if d1.nodes_added + d1.nodes_persisted != rhs.nodes.len() { violated = true }
+        if rep_rem + d1.nodes_persisted != lhs.nodes.len() { violated = true }
+        if d1.edges_added + d1.edges_persisted != rhs.edges.len() { violated = true }
+        if d1.edges_removed + d1.edges_persisted != lhs.edges.len() { violated = true }
+        if d1.nodes_added != d2.nodes_removed || d1.nodes_removed != d2.nodes_added { violated = true }
+        if d1.edges_added != d2.edges_removed || d1.edges_removed != d2.edges_added { violated = true }
+        if d1.regression_score > 1000u64 { violated = true }
+        if lhs.nodes.len() == rhs.nodes.len() && lhs.nodes.len() == 4u64 {
+            if d1.nodes_added != 0u64 || d1.nodes_removed != 0u64 || d1.regression_score != 0u64 { violated = true }
+        }
+    }
+    ModelResult { states_checked: states, violated: violated }
+}

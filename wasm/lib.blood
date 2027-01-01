@@ -1,4 +1,4 @@
-// Freestanding zero-import WebAssembly entrypoint for blood-hunt (caps: []).
+// Freestanding zero-import WebAssembly entrypoints for blood-hunt (caps: []).
 
 @export("bhunt_correlate")
 pub fn bhunt_correlate(input: [u8], fmt: [u8], mut out_buf: [u8]) -> i32 {
@@ -9,6 +9,26 @@ pub fn bhunt_correlate(input: [u8], fmt: [u8], mut out_buf: [u8]) -> i32 {
         emit_tags_summary(true)
     } else {
         correlate_bundle_bytes(input, fmt_s)
+    }
+    let rbytes = std.bytes.of_str(result)
+    let n = rbytes.len()
+    if n > out_buf.len() { return -(n.to_i32()) }
+    for i in 0u64..n { out_buf[i] = rbytes[i] }
+    n.to_i32()
+}
+
+@export("bhunt_diff")
+pub fn bhunt_diff(baseline: [u8], current: [u8], fmt: [u8], mut out_buf: [u8]) -> i32 {
+    let fmt_s = if fmt.len() == 0u64 { "json" } else { std.text.from_utf8_lossy(fmt) }
+    let result = match diff_attack_graph_bytes(baseline, current, fmt_s) {
+        .Ok(s) => s
+        .Err(e) => {
+            let b = std.bytes.Bytes.new()
+            b.push_str("{\"error\":")
+            push_json_str(mut b, e.message)
+            b.push_str("}")
+            std.text.from_utf8_lossy(b.view_of())
+        }
     }
     let rbytes = std.bytes.of_str(result)
     let n = rbytes.len()
