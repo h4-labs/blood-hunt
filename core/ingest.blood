@@ -141,6 +141,50 @@ fn j_tags(props_opt: Option<std.json.Cursor>) -> Vec<str> {
     out
 }
 
+fn extract_sarif_codeflow(res: std.json.Cursor) -> str {
+    let cf_arr = match j_opt(res, "codeFlows") { .Some(c) => c, .None => return "" }
+    let cf_cur = cf_arr
+    let cf0 = match j_next_elem(mut cf_cur) { .Some(x) => x, .None => return "" }
+    let tf_arr = match j_opt(cf0, "threadFlows") { .Some(t) => t, .None => return "" }
+    let tf_cur = tf_arr
+    let tf0 = match j_next_elem(mut tf_cur) { .Some(x) => x, .None => return "" }
+    let loc_arr = match j_opt(tf0, "locations") { .Some(l) => l, .None => return "" }
+    let l_cur = loc_arr
+    let steps: Vec<str> = []
+    loop (i: u64 = 0u64) {
+        if i >= 8u64 { break }
+        let tfl = match j_next_elem(mut l_cur) { .Some(x) => x, .None => break }
+        let lbl = ""
+        match j_opt(tfl, "location") {
+            .Some(loc) => {
+                match j_opt(loc, "message") {
+                    .Some(mc) => { lbl = j_str(mc, "text") }
+                    .None => {}
+                }
+                if lbl.len() == 0u64 {
+                    match j_opt(loc, "logicalLocations") {
+                        .Some(lls) => {
+                            let llc = lls
+                            match j_next_elem(mut llc) {
+                                .Some(l0) => {
+                                    let fqn = j_str(l0, "fullyQualifiedName")
+                                    lbl = if fqn.len() > 0u64 { fqn } else { j_str(l0, "name") }
+                                }
+                                .None => {}
+                            }
+                        }
+                        .None => {}
+                    }
+                }
+            }
+            .None => {}
+        }
+        if lbl.len() > 0u64 { steps.push(lbl) }
+        continue(i + 1u64)
+    }
+    if steps.len() == 0u64 { "" } else { std.text.join(steps, " -> ") }
+}
+
 fn j_str_array(cur: std.json.Cursor, name: str) -> Vec<str> {
     let out: Vec<str> = []
     let tcur = match j_opt(cur, name) { .Some(t) => t, .None => return out }
@@ -258,6 +302,14 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                                 tags = fallback
                             }
                             enrich_rule_tags(tool_name, rid, mut tags)
+                            let cflow = extract_sarif_codeflow(res)
+                            let full_msg = if cflow.len() > 0u64 {
+                                if !tags.contains("dataflow") { tags.push("dataflow") }
+                                if !tags.contains("codeflow") { tags.push("codeflow") }
+                                "$msg | flow: $cflow"
+                            } else {
+                                msg
+                            }
                             let ent_raw = if prop_entity.len() > 0u64 { prop_entity } else { loc_uri.clone() }
                             out.push(HuntFinding {
                                 tool: tool_name.clone()
@@ -267,7 +319,7 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                                 artifact: loc_uri
                                 entity: normalize_entity(ent_raw)
                                 timestamp: prop_ts
-                                message: msg
+                                message: full_msg
                                 tags: tags
                             })
                             continue(rsi + 1u64)
@@ -283,6 +335,67 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
     }
 
     let schema = j_str(root, "schema")
+
+    // 1b. bloodray-taint/v1 (witness-carrying inter-procedural taint report)
+    if schema == "bloodray-taint/v1" {
+        let pth = pick_nonempty(j_str(root, "path"), source_name.clone())
+        let ent = normalize_entity(pth)
+        match j_opt(root, "findings") {
+            .Some(fc) => {
+                let fcur = fc
+                loop (fi: u64 = 0u64) {
+                    if fi >= MAX_FINDINGS || out.len() >= MAX_FINDINGS { break }
+                    let f = match j_next_elem(mut fcur) { .Some(x) => x, .None => break }
+                    let rid = pick_nonempty(j_str(f, "rule_id"), "TAINT-FINDING")
+                    let cwe = j_str(f, "cwe")
+                    let sink = j_str(f, "sink")
+                    let src = j_str(f, "source")
+                    let title = pick_nonempty(j_str(f, "title"), "tainted dataflow")
+                    let wsteps: Vec<str> = []
+                    match j_opt(f, "witness") {
+                        .Some(wc) => {
+                            let wcur = wc
+                            loop (wi: u64 = 0u64) {
+                                if wi >= 8u64 { break }
+                                let ws = match j_next_elem(mut wcur) { .Some(x) => x, .None => break }
+                                let wfn = j_str(ws, "func")
+                                let waddr = j_str(ws, "addr")
+                                let wrole = j_str(ws, "role")
+                                let wdet = j_str(ws, "detail")
+                                if wfn.len() > 0u64 || wdet.len() > 0u64 {
+                                    wsteps.push("[$wrole] $wfn@$waddr: $wdet")
+                                }
+                                continue(wi + 1u64)
+                            }
+                        }
+                        .None => {}
+                    }
+                    let msg = if wsteps.len() > 0u64 {
+                        "$title: $src -> $sink | flow: ${std.text.join(wsteps, " -> ")}"
+                    } else {
+                        "$title: $src -> $sink"
+                    }
+                    let tgs: Vec<str> = ["binary", "taint", "dataflow"]
+                    if wsteps.len() > 0u64 { tgs.push("codeflow") }
+                    if cwe.len() > 0u64 { tgs.push(std.text.ascii_lower_str(cwe)) }
+                    out.push(HuntFinding {
+                        tool: "bloodray"
+                        source_file: source_name.clone()
+                        rule_id: rid
+                        severity: parse_severity(j_str(f, "severity"))
+                        artifact: pth.clone()
+                        entity: ent.clone()
+                        timestamp: ""
+                        message: msg
+                        tags: tgs
+                    })
+                    continue(fi + 1u64)
+                }
+            }
+            .None => {}
+        }
+        return
+    }
 
     // 2. blood-sbom-snapshot/v1
     if schema == "blood-sbom-snapshot/v1" {

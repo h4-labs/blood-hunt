@@ -541,7 +541,7 @@ pub fn emit_html(r: HuntReport) -> str {
         }
         out.push_str("</tbody></table>")
     }
-    out.push_str("<footer>Generated offline by blood-hunt v${VERSION} (pure Blood 0.0.28, caps: [] core, 0-script CWE-79 escaped HTML). Integrity digests use pre-alpha std.crypto for change detection and provenance.</footer></body></html>")
+    out.push_str("<footer>Generated offline by blood-hunt v${VERSION} (pure Blood 0.0.29, caps: [] core, 0-script CWE-79 escaped HTML). Integrity digests use pre-alpha std.crypto for change detection and provenance.</footer></body></html>")
     std.text.from_utf8_lossy(out.view_of())
 }
 

@@ -1,12 +1,12 @@
 # blood-hunt
 
-Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain correlation platform in pure **Blood `0.0.28`**. Unifies **SARIF 2.1.0**, **OCSF 1.3**, and native JSON reports from `blood-sbom`, `bloodray`, `blood-evtx`, `blood-pcap`, `blood-yara`, `bundletrace`, `agentir`, and `agenttap` into correlated kill-chain alerts, entity-scoped host isolation, chronologically sorted ISO-8601 timelines, deterministic risk scores (`0–100`, Grade `A–F`), SHA-256 chain-of-custody evidence manifests, MITRE ATT&CK kill-chain tactic progression & entity blast-radius ranking (`--format tactics`), MITRE ATT&CK Navigator v4.5 layers (`--format navigator`), auditable rule suppression (`--exclude-rule`), delta baseline gating (`--baseline`), standalone zero-script SVG HTML incident dossiers (with tactic heatmap & entity ranking), Mermaid diagrams, CWE-1236 safe CSV, Markdown briefs, and SARIF 2.1.0.
+Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain correlation platform in pure **Blood `0.0.29`**. Unifies **SARIF 2.1.0** (including **`codeFlows` / `threadFlows` witness chains**), **OCSF 1.3**, **`bloodray-taint/v1`**, and native JSON reports from `blood-sbom`, `bloodray`, `blood-evtx`, `blood-pcap`, `blood-yara`, `bundletrace`, `agentir`, and `agenttap` into correlated kill-chain alerts, entity-scoped host isolation, chronologically sorted ISO-8601 timelines, deterministic risk scores (`0–100`, Grade `A–F`), SHA-256 chain-of-custody evidence manifests, MITRE ATT&CK kill-chain tactic progression & entity blast-radius ranking (`--format tactics`), MITRE ATT&CK Navigator v4.5 layers (`--format navigator`), auditable rule suppression (`--exclude-rule`), delta baseline gating (`--baseline`), standalone zero-script SVG HTML incident dossiers (with tactic heatmap & entity ranking), Mermaid diagrams, CWE-1236 safe CSV, Markdown briefs, and SARIF 2.1.0.
 
 - **Core isolation:** `core/` and `wasm/` declare `deps: []`, `caps: []`, `test_caps: []`.
 - **Minimal CLI & MCP authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]`. Zero `.Net`, zero `.Process`, zero `allow_ffi` (verified by `9/9` compile-time `service_wiring` leak controls).
 - **Zero-import WASM32 Incident Studio:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`0` host imports, strict CSP, zero external requests) — includes a **one-click 6-tool Demo Incident Case**, interactive clickable **SVG Kill-Chain Attack Graph** (`Tools -> Correlated Chains -> Entities`), **Entity Swimlane Timeline**, **Chain-of-Custody SHA-256 Manifest**, Global vs Entity-Scoped toggle, and direct offline **HTML Dossier** download.
-- **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v1.5.0` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier, ATT&CK Navigator v4.5 layer & tactics/blast-radius JSON outputs, JUnit XML (`--format junit`), `--exclude-rule` / `--baseline` delta gating, and `--fail-on` CI gating.
-- **Verification (`v1.5.0`):** `blood check`, `blood lint` (`0/0/0`), `18/18` uncached tests, `--seeds 20` fuzzing, `9/9` compile-time capability leak controls, `8/8` formal state-machine models with mutant proofs, `18/18` streaming stdio MCP `2026-07-28` checks (`10` tools, live reply before EOF + JUnit XML), reproducible dual `wasm32-unknown-unknown` build (`676,088 B` raw), and `6/6` Node.js `wasm32` runtime tests.
+- **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v1.6.0` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier, ATT&CK Navigator v4.5 layer & tactics/blast-radius JSON outputs, JUnit XML (`--format junit`), `--exclude-rule` / `--baseline` delta gating, and `--fail-on` CI gating.
+- **Verification (`v1.6.0`):** `blood check`, `blood lint` (`0` errors, `0` warnings), `19/19` uncached tests (incl. SARIF 2.1.0 `codeFlows` & `bloodray-taint/v1` witness chain ingestion), `--seeds 20` fuzzing, `9/9` compile-time capability leak controls, `8/8` formal state-machine models with mutant proofs, `18/18` streaming stdio MCP `2026-07-28` checks (`10` tools, live reply before EOF + JUnit XML), reproducible dual `wasm32-unknown-unknown --emit cdylib --release` build (`599,186 B`, `0` host imports, SHA-256 `3e7ab8ec8c6fe453539ba77c0d75fefe04dfc22319e279fe1115f5d00d10e36e`), release CLI `764,160 B`, and `6/6` Node.js `wasm32` runtime tests.
 
 > **Note:** Chain-of-custody SHA-256 digests use pre-alpha Blood `std.crypto.sha256` for provenance and change detection, not cryptographic compliance certification.
 
@@ -66,7 +66,7 @@ blood-hunt mcp
 ## GitHub Action
 
 ```yaml
-- uses: h4-labs/blood-hunt@v1.5.0
+- uses: h4-labs/blood-hunt@v1.6.0
   with:
     paths: "sbom.sarif evtx.json pcap.json yara.json"
     scope: entity
