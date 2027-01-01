@@ -587,3 +587,85 @@ test "v2.0.0 iterative Tarjan articulation points match naive cut oracle on rand
         assert aps[v] == oracle_cut
     }
 }
+
+test "v2.1.0 graph diff remediation proof, tamper-proof choke recomputation, and SVG XSS safety" {
+    let base_json = "{\"schema\":\"blood-hunt-attack-graph/v1\",\"nodes\":[{\"id\":0,\"key\":\"tool:blood-evtx\",\"label\":\"blood-evtx\",\"kind\":\"tool\",\"tier\":0},{\"id\":1,\"key\":\"entity:dc01<script>\",\"label\":\"dc01<script>\",\"kind\":\"entity\",\"tier\":1},{\"id\":2,\"key\":\"rule:HUNT-CORR-001\",\"label\":\"HUNT-CORR-001\",\"kind\":\"rule\",\"tier\":2},{\"id\":3,\"key\":\"stage:execution\",\"label\":\"Execution\",\"kind\":\"stage\",\"tier\":3,\"stage_idx\":2}],\"edges\":[{\"src\":0,\"dst\":1,\"kind\":\"observes\"},{\"src\":1,\"dst\":2,\"kind\":\"triggers\"},{\"src\":2,\"dst\":3,\"kind\":\"advances\"}],\"choke_points\":[]}"
+    let cur_json = "{\"schema\":\"blood-hunt-attack-graph/v1\",\"nodes\":[{\"id\":99,\"key\":\"tool:blood-evtx\",\"label\":\"blood-evtx\",\"kind\":\"tool\",\"tier\":0},{\"id\":7,\"key\":\"entity:dc01<script>\",\"label\":\"dc01<script>\",\"kind\":\"entity\",\"tier\":1}],\"edges\":[{\"src\":99,\"dst\":7,\"kind\":\"observes\"}]}"
+    let b_bs = std.bytes.of_str(base_json)
+    let c_bs = std.bytes.of_str(cur_json)
+    let bg = match parse_attack_graph_json(b_bs.view_of()) { .Ok(g) => g, .Err(_) => { assert false; return } }
+    let cg = match parse_attack_graph_json(c_bs.view_of()) { .Ok(g) => g, .Err(_) => { assert false; return } }
+
+    // Forged empty choke_points array must be ignored (recomputed via Tarjan).
+    assert bg.choke_points.len() == 2u64
+    let d = diff_attack_graphs(bg, cg)
+    assert d.nodes_added == 0u64 && d.nodes_removed == 2u64 && d.nodes_persisted == 2u64
+    assert d.edges_added == 0u64 && d.edges_removed == 2u64 && d.edges_persisted == 1u64
+    assert d.path_status == "severed" && d.verdict == "remediated" && d.regression_score == 0u64
+    assert d.remediated_chokes.len() == 2u64
+
+    // Reverse direction must show regression and exact antisymmetry.
+    let d_rev = diff_attack_graphs(cg, bg)
+    assert d_rev.nodes_added == 2u64 && d_rev.nodes_removed == 0u64 && d_rev.edges_added == 2u64
+    assert d_rev.path_status == "introduced" && d_rev.verdict == "regressed" && d_rev.regression_score > 0u64
+
+    let dj = emit_graph_diff_json(d)
+    assert dj.contains("\"schema\":\"blood-hunt-graph-diff/v1\"") && dj.contains("\"verdict\":\"remediated\"")
+    let dmd = emit_graph_diff_md(d)
+    assert dmd.contains("## Attack-Graph Diff") && dmd.contains("`severed`")
+    let dsvg = emit_graph_diff_svg(d)
+    assert dsvg.contains("<svg ") && dsvg.contains("data-diff=\"removed\"") && dsvg.contains("dc01&lt;script&gt;") && !dsvg.contains("<script")
+
+    // Report JSON synthesis compatibility & malformed JSON rejection.
+    let rep_json = "{\"tools_seen\":[\"blood-evtx\",\"blood-yara\"],\"correlations\":[{\"rule_id\":\"HUNT-CORR-001\",\"severity\":\"critical\",\"tools\":[\"blood-evtx\",\"blood-yara\"],\"entities\":[\"dc01\"],\"tags\":[\"attack.t1059\"]}]}"
+    let r_bs = std.bytes.of_str(rep_json)
+    let rg = match parse_attack_graph_json(r_bs.view_of()) { .Ok(g) => g, .Err(_) => { assert false; return } }
+    assert rg.nodes.len() >= 4u64 && rg.edges.len() >= 3u64
+    assert parse_attack_graph_json(std.bytes.of_str("{bad").view_of()) is .Err(_)
+    assert parse_attack_graph_json(std.bytes.of_str("{}").view_of()) is .Err(_)
+
+    // Model 10 passes and catches planted mutant.
+    assert !check_graph_diff_conservation_model(true).violated && check_graph_diff_conservation_model(false).violated
+}
+
+fn mk_random_diff_graph(mut random: std.Tape) -> AttackGraph {
+    let n_u = random.pick(7u64)
+    let nodes: Vec<AttackNode> = []
+    for _ in 0u64..n_u {
+        let k = random.pick(10u64)
+        let tier: u8 = (k % 4u64).to_u8()
+        let kind = match tier { 0u8 => "tool", 1u8 => "entity", 2u8 => "rule", _ => "stage" }
+        let key = "${kind}:n${k}"
+        let dup = for nd in nodes { if nd.key == key { break true } } else { false }
+        if !dup {
+            nodes.push(AttackNode { id: nodes.len(), key: key.clone(), label: key, kind: kind, tier: tier, stage_idx: -1i64, severity: .Medium, weight: 10u64 })
+        }
+    }
+    let edges: Vec<AttackEdge> = []
+    let m = random.pick(10u64)
+    if nodes.len() >= 2u64 {
+        for _ in 0u64..m {
+            let u = random.pick(nodes.len())
+            let v = random.pick(nodes.len())
+            if u != v {
+                let dup_e = for e in edges { if e.src == u && e.dst == v && e.kind == "observes" { break true } } else { false }
+                if !dup_e { edges.push(AttackEdge { src: u, dst: v, kind: "observes", weight: 1u64 }) }
+            }
+        }
+    }
+    finalize_attack_graph(nodes, edges, false)
+}
+
+test "v2.1.0 graph diff conservation and antisymmetry hold on random graphs" (seed: u64, mut random: std.Tape) {
+    let ga = mk_random_diff_graph(mut random)
+    let gb = mk_random_diff_graph(mut random)
+    let d1 = diff_attack_graphs(ga, gb)
+    let d2 = diff_attack_graphs(gb, ga)
+    assert d1.nodes_added + d1.nodes_persisted == gb.nodes.len()
+    assert d1.nodes_removed + d1.nodes_persisted == ga.nodes.len()
+    assert d1.edges_added + d1.edges_persisted == gb.edges.len()
+    assert d1.edges_removed + d1.edges_persisted == ga.edges.len()
+    assert d1.nodes_added == d2.nodes_removed && d1.nodes_removed == d2.nodes_added
+    assert d1.edges_added == d2.edges_removed && d1.edges_removed == d2.edges_added
+    assert d1.regression_score <= 1000u64
+}

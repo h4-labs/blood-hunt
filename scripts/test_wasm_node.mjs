@@ -46,7 +46,7 @@ const bundle = [
 ].join("\x1e");
 const repGlobal = JSON.parse(await runCall(new TextEncoder().encode(bundle), "json"));
 assert.equal(repGlobal.schema, "blood-hunt-report/v1");
-assert.equal(repGlobal.version, "2.0.0");
+assert.equal(repGlobal.version, "2.1.0");
 assert.equal(repGlobal.bundle_sha256.length, 64);
 assert.equal(repGlobal.evidence_digests.length, 3);
 assert.ok(repGlobal.correlations.some((c) => c.rule_id === "HUNT-CORR-001"));
@@ -84,5 +84,59 @@ assert.equal(ag.schema, "blood-hunt-attack-graph/v1");
 assert.ok(ag.node_count >= 4 && ag.edge_count >= 3 && ag.shortest_kill_chain.hops >= 2);
 const agSvg = await runCall(new TextEncoder().encode(bundle), "attack-graph-svg");
 assert.ok(agSvg.includes("<svg ") && agSvg.includes('data-edge="shortest_path"') && !agSvg.includes("<script"));
-console.log(`PASS [6/6]: HTML SVG dossier + Attack Graph JSON/SVG (${ag.node_count} nodes, ${ag.choke_points.length} choke pts, ${ag.shortest_kill_chain.hops} hops) + JUnit XML + custody + Navigator v4.5 + tactics (${tac.tactic_span}/12 stages, depth=${tac.progression_depth}) verified`);
+console.log(`PASS [6/7]: HTML SVG dossier + Attack Graph JSON/SVG (${ag.node_count} nodes, ${ag.choke_points.length} choke pts, ${ag.shortest_kill_chain.hops} hops) + JUnit XML + custody + Navigator v4.5 + tactics (${tac.tactic_span}/12 stages, depth=${tac.progression_depth}) verified`);
+
+async function runDiff(baseStr, curStr, fmt) {
+  const inst = await WebAssembly.instantiate(mod, {});
+  const w = inst.exports;
+  if (typeof w.__wasm_call_ctors === "function") w.__wasm_call_ctors();
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const bU = enc.encode(baseStr), cU = enc.encode(curStr), fU = enc.encode(fmt);
+  const bL = Math.max(1, bU.length), cL = Math.max(1, cU.length), fL = Math.max(1, fU.length);
+  const bP = w.blood_alloc(bL, 16) >>> 0, cP = w.blood_alloc(cL, 16) >>> 0, fP = w.blood_alloc(fL, 16) >>> 0;
+  let outCap = Math.max(131072, (bU.length + cU.length) * 4), outP = w.blood_alloc(outCap, 16) >>> 0, trapped = false;
+  try {
+    new Uint8Array(w.memory.buffer, bP, bU.length).set(bU);
+    new Uint8Array(w.memory.buffer, cP, cU.length).set(cU);
+    new Uint8Array(w.memory.buffer, fP, fU.length).set(fU);
+    let n = w.bhunt_diff(bP, bU.length, cP, cU.length, fP, fU.length, outP, outCap);
+    if (n < 0) {
+      w.blood_free(outP, outCap); outCap = (-n) + 64; outP = w.blood_alloc(outCap, 16) >>> 0;
+      n = w.bhunt_diff(bP, bU.length, cP, cU.length, fP, fU.length, outP, outCap);
+    }
+    assert.ok(n >= 0);
+    return dec.decode(new Uint8Array(w.memory.buffer, outP, n));
+  } catch (e) { trapped = true; throw e; }
+  finally { if (!trapped) { w.blood_free(bP, bL); w.blood_free(cP, cL); w.blood_free(fP, fL); w.blood_free(outP, outCap); } }
+}
+
+const preG = JSON.stringify({
+  schema: "blood-hunt-attack-graph/v1",
+  nodes: [
+    { id: 0, key: "tool:a", label: "a", kind: "tool", tier: 0 },
+    { id: 1, key: "entity:dc<script>", label: "dc<script>", kind: "entity", tier: 1 },
+    { id: 2, key: "rule:R1", label: "R1", kind: "rule", tier: 2 },
+    { id: 3, key: "stage:execution", label: "Execution", kind: "stage", tier: 3, stage_idx: 1 }
+  ],
+  edges: [{ src: 0, dst: 1, kind: "observes" }, { src: 1, dst: 2, kind: "triggers" }, { src: 2, dst: 3, kind: "advances" }],
+  choke_points: []
+});
+const postG = JSON.stringify({
+  schema: "blood-hunt-attack-graph/v1",
+  nodes: [{ id: 10, key: "tool:a", label: "a", kind: "tool", tier: 0 }, { id: 11, key: "entity:dc<script>", label: "dc<script>", kind: "entity", tier: 1 }],
+  edges: [{ src: 10, dst: 11, kind: "observes" }]
+});
+const diffObj = JSON.parse(await runDiff(preG, postG, "json"));
+assert.equal(diffObj.schema, "blood-hunt-graph-diff/v1");
+assert.equal(diffObj.verdict, "remediated");
+assert.equal(diffObj.kill_chain.status, "severed");
+assert.equal(diffObj.regression_score, 0);
+assert.equal(diffObj.choke_points.remediated.length, 2);
+const diffSvg = await runDiff(preG, postG, "svg");
+assert.ok(diffSvg.includes("<svg ") && diffSvg.includes("dc&lt;script&gt;") && !diffSvg.includes("<script"));
+const diffMd = await runDiff(preG, postG, "md");
+assert.ok(diffMd.includes("## Attack-Graph Diff"));
+const diffErr = JSON.parse(await runDiff("{bad", postG, "json"));
+assert.ok(typeof diffErr.error === "string" && diffErr.error.length > 0);
+console.log("PASS [7/7]: bhunt_diff remediation proof JSON/SVG/MD + tamper-proof choke recomputation + XSS escape verified in 0-import wasm32");
 console.log("ALL WASM32 NODE RUNTIME TESTS PASSED");

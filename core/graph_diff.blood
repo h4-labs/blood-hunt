@@ -1,0 +1,833 @@
+// Pure-Blood Temporal Attack-Graph Diff & Remediation Proof Engine (deps: [], caps: []).
+// Compares two AttackGraph snapshots by stable semantic node/edge keys, recomputes
+// Tarjan choke points and BFS shortest kill-chain paths to prevent forged claims,
+// enforces conservation invariants, and renders a zero-script layered Delta SVG.
+
+@derive(Copy, Eq, Show)
+pub enum GraphDiffErrorKind {
+    Parse
+    Schema
+    Limit
+}
+
+@derive(Eq, Show)
+pub struct GraphDiffError {
+    pub kind: GraphDiffErrorKind
+    pub message: str
+}
+
+fn gd_err(kind: GraphDiffErrorKind, message: str) -> GraphDiffError {
+    GraphDiffError { kind: kind, message: message.clone() }
+}
+
+@derive(Copy, Eq, Show)
+pub enum DiffState {
+    Added
+    Removed
+    Persisted
+}
+
+pub fn diff_state_str(s: DiffState) -> str {
+    match s {
+        .Added => "added"
+        .Removed => "removed"
+        .Persisted => "persisted"
+    }
+}
+
+@derive(Eq, Show)
+pub struct DiffNode {
+    pub key: str
+    pub label: str
+    pub kind: str
+    pub tier: u8
+    pub stage_idx: i64
+    pub severity: Severity
+    pub weight: u64
+    pub state: DiffState
+    pub is_choke_before: bool
+    pub is_choke_after: bool
+}
+
+@derive(Eq, Show)
+pub struct DiffEdge {
+    pub key: str
+    pub src_key: str
+    pub dst_key: str
+    pub kind: str
+    pub weight: u64
+    pub state: DiffState
+}
+
+@derive(Eq, Show)
+pub struct GraphDiff {
+    pub nodes: Vec<DiffNode>
+    pub edges: Vec<DiffEdge>
+    pub nodes_added: u64
+    pub nodes_removed: u64
+    pub nodes_persisted: u64
+    pub edges_added: u64
+    pub edges_removed: u64
+    pub edges_persisted: u64
+    pub baseline_components: u64
+    pub current_components: u64
+    pub baseline_path_hops: u64
+    pub current_path_hops: u64
+    pub baseline_has_path: bool
+    pub current_has_path: bool
+    pub baseline_target_stage: str
+    pub current_target_stage: str
+    pub path_status: str
+    pub top_choke_before: str
+    pub top_choke_after: str
+    pub blast_reduction_before: u64
+    pub blast_reduction_after: u64
+    pub remediated_chokes: Vec<str>
+    pub new_chokes: Vec<str>
+    pub persisted_chokes: Vec<str>
+    pub verdict: str
+    pub regression_score: u64
+    pub truncated: bool
+}
+
+fn gd_opt(cur: std.json.Cursor, name: str) -> Option<std.json.Cursor> {
+    try { cur.opt_field(name)? } catch { std.json.Bad { .. } => .None }
+}
+
+fn gd_as_str(fc: std.json.Cursor) -> Option<str> {
+    try { .Some(fc.as_str()?) } catch { std.json.Bad { .. } => .None }
+}
+
+fn gd_str(cur: std.json.Cursor, name: str) -> str {
+    match gd_opt(cur, name) {
+        .Some(fc) => match gd_as_str(fc) { .Some(s) => s, .None => "" }
+        .None => ""
+    }
+}
+
+fn gd_u64(cur: std.json.Cursor, name: str, fallback: u64) -> u64 {
+    match gd_opt(cur, name) {
+        .Some(fc) => {
+            let n_opt: Option<u64> = try { .Some(fc.as_u64()?) } catch { std.json.Bad { .. } => .None }
+            match n_opt { .Some(n) => n, .None => fallback }
+        }
+        .None => fallback
+    }
+}
+
+fn gd_i64(cur: std.json.Cursor, name: str, fallback: i64) -> i64 {
+    match gd_opt(cur, name) {
+        .Some(fc) => {
+            let n_opt: Option<i64> = try { .Some(fc.as_i64()?) } catch { std.json.Bad { .. } => .None }
+            match n_opt { .Some(n) => n, .None => fallback }
+        }
+        .None => fallback
+    }
+}
+
+fn gd_valid_kind(kind: str) -> str {
+    match kind {
+        "tool" => "tool"
+        "entity" => "entity"
+        "rule" => "rule"
+        "stage" => "stage"
+        _ => "entity"
+    }
+}
+
+fn gd_default_tier(kind: str) -> u8 {
+    match kind {
+        "tool" => 0u8
+        "entity" => 1u8
+        "rule" => 2u8
+        "stage" => 3u8
+        _ => 1u8
+    }
+}
+
+fn gd_edge_key(src_key: str, dst_key: str, kind: str) -> str {
+    "${src_key}->${dst_key}:${kind}"
+}
+
+fn gd_parse_nodes_edges(mut nodes_cur: std.json.Cursor, mut edges_cur: std.json.Cursor) -> Result<AttackGraph, GraphDiffError> {
+    let nk_opt: Option<std.json.Kind> = try { .Some(nodes_cur.kind()?) } catch { std.json.Bad { .. } => .None }
+    let ek_opt: Option<std.json.Kind> = try { .Some(edges_cur.kind()?) } catch { std.json.Bad { .. } => .None }
+    match nk_opt { .Some(.Array) => {}, _ => return .Err(gd_err(.Schema, "nodes must be a JSON array")) }
+    match ek_opt { .Some(.Array) => {}, _ => return .Err(gd_err(.Schema, "edges must be a JSON array")) }
+
+    let nodes: Vec<AttackNode> = []
+    let raw_id_to_idx: std.SecureMap<u64, u64> = std.SecureMap.with_key(derive_sip_key("blood-hunt-gd-idmap"))
+    let key_to_idx: std.SecureMap<str, u64> = std.SecureMap.with_key(derive_sip_key("blood-hunt-gd-keymap"))
+    loop (i: u64 = 0u64) {
+        let ic = match j_next_elem(mut nodes_cur) { .Some(c) => c, .None => break }
+        if i >= MAX_AG_NODES { return .Err(gd_err(.Limit, "node count exceeds MAX_AG_NODES (${MAX_AG_NODES})")) }
+        let raw_id = gd_u64(ic, "id", i)
+        let key_raw = gd_str(ic, "key")
+        let label_raw = gd_str(ic, "label")
+        let kind = gd_valid_kind(gd_str(ic, "kind"))
+        let tier_u64 = gd_u64(ic, "tier", gd_default_tier(kind).to_u64())
+        let tier: u8 = if tier_u64 <= 3u64 { tier_u64.to_u8() } else { gd_default_tier(kind) }
+        let stage_idx = gd_i64(ic, "stage_idx", -1i64)
+        let sev = parse_severity(gd_str(ic, "severity"))
+        let weight = gd_u64(ic, "weight", 1u64)
+        let key = if key_raw.len() > 0u64 { key_raw } else if label_raw.len() > 0u64 { "${kind}:${label_raw}" } else { "${kind}:node-${i}" }
+        let label = if label_raw.len() > 0u64 { label_raw } else { key.clone() }
+        let existing: Option<u64> = try { .Some(key_to_idx.get(key.clone())?) } catch { std.NotFound { .. } => .None }
+        match existing {
+            .Some(ex_id) => {
+                let _ = raw_id_to_idx.insert(raw_id, ex_id)
+            }
+            .None => {
+                let nid = nodes.len()
+                nodes.push(AttackNode {
+                    id: nid
+                    key: key.clone()
+                    label: label
+                    kind: kind
+                    tier: tier
+                    stage_idx: stage_idx
+                    severity: sev
+                    weight: weight
+                })
+                let _ = key_to_idx.insert(key, nid)
+                let _ = raw_id_to_idx.insert(raw_id, nid)
+            }
+        }
+        continue(i + 1u64)
+    }
+
+    let edges: Vec<AttackEdge> = []
+    let seen_edges: std.SecureMap<str, bool> = std.SecureMap.with_key(derive_sip_key("blood-hunt-gd-edgemap"))
+    loop (i: u64 = 0u64) {
+        let ic = match j_next_elem(mut edges_cur) { .Some(c) => c, .None => break }
+        if i >= MAX_AG_EDGES { return .Err(gd_err(.Limit, "edge count exceeds MAX_AG_EDGES (${MAX_AG_EDGES})")) }
+        let raw_src = gd_u64(ic, "src", 0u64)
+        let raw_dst = gd_u64(ic, "dst", 0u64)
+        let src_opt: Option<u64> = try { .Some(raw_id_to_idx.get(raw_src)?) } catch { std.NotFound { .. } => .None }
+        let dst_opt: Option<u64> = try { .Some(raw_id_to_idx.get(raw_dst)?) } catch { std.NotFound { .. } => .None }
+        let src = match src_opt { .Some(v) => v, .None => continue(i + 1u64) }
+        let dst = match dst_opt { .Some(v) => v, .None => continue(i + 1u64) }
+        if src == dst { continue(i + 1u64) }
+        let ekind_raw = gd_str(ic, "kind")
+        let ekind = if ekind_raw.len() > 0u64 { ekind_raw } else { "corroborates" }
+        let weight = gd_u64(ic, "weight", 1u64)
+        let ekey = gd_edge_key(nodes[src].key, nodes[dst].key, ekind)
+        let has = try { seen_edges.get(ekey.clone())? } catch { std.NotFound { .. } => false }
+        if has { continue(i + 1u64) }
+        let _ = seen_edges.insert(ekey, true)
+        edges.push(AttackEdge { src: src, dst: dst, kind: ekind, weight: weight })
+        continue(i + 1u64)
+    }
+
+    // Recompute components, shortest kill-chain path, and Tarjan choke points from topology.
+    .Ok(finalize_attack_graph(nodes, edges, false))
+}
+
+fn gd_add_node(
+    mut nodes: Vec<AttackNode>,
+    mut id_map: std.SecureMap<str, u64>,
+    key: str,
+    label: str,
+    kind: str,
+    tier: u8,
+    stage_idx: i64,
+    sev: Severity,
+    weight: u64
+) -> Option<u64> {
+    let ex: Option<u64> = try { .Some(id_map.get(key.clone())?) } catch { std.NotFound { .. } => .None }
+    match ex { .Some(id) => return .Some(id), .None => {} }
+    if nodes.len() >= MAX_AG_NODES { return .None }
+    let id = nodes.len()
+    nodes.push(AttackNode {
+        id: id
+        key: key.clone()
+        label: label.clone()
+        kind: kind.clone()
+        tier: tier
+        stage_idx: stage_idx
+        severity: sev
+        weight: weight
+    })
+    let _ = id_map.insert(key.clone(), id)
+    .Some(id)
+}
+
+fn gd_add_edge(
+    nodes: [AttackNode],
+    mut edges: Vec<AttackEdge>,
+    mut seen_edges: std.SecureMap<str, bool>,
+    src: u64,
+    dst: u64,
+    kind: str,
+    weight: u64
+) {
+    if src == dst || edges.len() >= MAX_AG_EDGES { return }
+    let ek = gd_edge_key(nodes[src].key, nodes[dst].key, kind)
+    let has = try { seen_edges.get(ek.clone())? } catch { std.NotFound { .. } => false }
+    if has { return }
+    let _ = seen_edges.insert(ek, true)
+    edges.push(AttackEdge { src: src, dst: dst, kind: kind.clone(), weight: weight })
+}
+
+fn gd_synth_from_report_cursor(root: std.json.Cursor) -> Result<AttackGraph, GraphDiffError> {
+    let nodes: Vec<AttackNode> = []
+    let edges: Vec<AttackEdge> = []
+    let id_map: std.SecureMap<str, u64> = std.SecureMap.with_key(derive_sip_key("blood-hunt-gd-rep-nodes"))
+    let seen_edges: std.SecureMap<str, bool> = std.SecureMap.with_key(derive_sip_key("blood-hunt-gd-rep-edges"))
+    let truncated = false
+
+    if gd_opt(root, "tools_seen") is .Some(tc) {
+        let tcur = tc
+        loop (i: u64 = 0u64) {
+            if i >= MAX_AG_NODES { break }
+            let sc = match j_next_elem(mut tcur) { .Some(c) => c, .None => break }
+            if gd_as_str(sc) is .Some(t) && t.len() > 0u64 {
+                if gd_add_node(mut nodes, mut id_map, "tool:$t", t, "tool", 0u8, -1i64, .Info, 10u64).is_none() {
+                    truncated = true
+                }
+            }
+            continue(i + 1u64)
+        }
+    }
+
+    let cc = match gd_opt(root, "correlations") {
+        .Some(c) => c
+        .None => return .Err(gd_err(.Schema, "expected attack-graph JSON (nodes/edges) or report JSON (correlations)"))
+    }
+    let ck_opt: Option<std.json.Kind> = try { .Some(cc.kind()?) } catch { std.json.Bad { .. } => .None }
+    match ck_opt { .Some(.Array) => {}, _ => return .Err(gd_err(.Schema, "correlations must be a JSON array")) }
+    loop (i: u64 = 0u64) {
+        if i >= MAX_AG_NODES { truncated = true; break }
+        let c = match j_next_elem(mut cc) { .Some(v) => v, .None => break }
+        let rule_id = gd_str(c, "rule_id")
+        if rule_id.len() == 0u64 { continue(i + 1u64) }
+        let sev = parse_severity(gd_str(c, "severity"))
+        let cw = (severity_rank(sev).to_u64() + 1u64) * 20u64
+        let rid_opt = gd_add_node(mut nodes, mut id_map, "rule:$rule_id", rule_id, "rule", 2u8, -1i64, sev, cw)
+        let rid = match rid_opt { .Some(v) => v, .None => { truncated = true; continue(i + 1u64) } }
+        let c_tools: Vec<str> = []
+        if gd_opt(c, "tools") is .Some(tc) {
+            let tcur = tc
+            loop (ti: u64 = 0u64) {
+                if ti >= 64u64 { break }
+                let sc = match j_next_elem(mut tcur) { .Some(v) => v, .None => break }
+                if gd_as_str(sc) is .Some(s) && s.len() > 0u64 {
+                    c_tools.push(s.clone())
+                    let _ = gd_add_node(mut nodes, mut id_map, "tool:$s", s, "tool", 0u8, -1i64, .Info, 10u64)
+                }
+                continue(ti + 1u64)
+            }
+        }
+        let c_ents: Vec<str> = []
+        if gd_opt(c, "entities") is .Some(ec) {
+            let ecur = ec
+            loop (ei: u64 = 0u64) {
+                if ei >= 64u64 { break }
+                let sc = match j_next_elem(mut ecur) { .Some(v) => v, .None => break }
+                if gd_as_str(sc) is .Some(s) && s.len() > 0u64 { c_ents.push(s) }
+                continue(ei + 1u64)
+            }
+        }
+        if c_ents.len() > 0u64 {
+            for ent in c_ents {
+                let eid_opt = gd_add_node(mut nodes, mut id_map, "entity:$ent", ent, "entity", 1u8, -1i64, sev, cw)
+                match eid_opt {
+                    .Some(eid) => {
+                        for t in c_tools {
+                            let tid_opt: Option<u64> = try { .Some(id_map.get("tool:$t")?) } catch { std.NotFound { .. } => .None }
+                            if tid_opt is .Some(tid) {
+                                gd_add_edge(nodes.view_of(), mut edges, mut seen_edges, tid, eid, "observes", cw)
+                            }
+                        }
+                        gd_add_edge(nodes.view_of(), mut edges, mut seen_edges, eid, rid, "triggers", cw)
+                    }
+                    .None => { truncated = true }
+                }
+            }
+        } else {
+            for t in c_tools {
+                let tid_opt: Option<u64> = try { .Some(id_map.get("tool:$t")?) } catch { std.NotFound { .. } => .None }
+                if tid_opt is .Some(tid) {
+                    gd_add_edge(nodes.view_of(), mut edges, mut seen_edges, tid, rid, "corroborates", cw)
+                }
+            }
+        }
+        if gd_opt(c, "tags") is .Some(tgc) {
+            let tags: Vec<str> = []
+            let gcur = tgc
+            loop (gi: u64 = 0u64) {
+                if gi >= 64u64 { break }
+                let sc = match j_next_elem(mut gcur) { .Some(v) => v, .None => break }
+                if gd_as_str(sc) is .Some(s) && s.len() > 0u64 { tags.push(s) }
+                continue(gi + 1u64)
+            }
+            for s in tags_to_stages(tags.view_of()) {
+                let slug = tactic_slug(s)
+                let sidx = s
+                let slbl = tactic_label(s)
+                let sid_opt = gd_add_node(mut nodes, mut id_map, "stage:$slug", slbl, "stage", 3u8, sidx.to_i64(), sev, cw)
+                if sid_opt is .Some(sid) {
+                    gd_add_edge(nodes.view_of(), mut edges, mut seen_edges, rid, sid, "advances", cw)
+                } else {
+                    truncated = true
+                }
+            }
+        }
+        continue(i + 1u64)
+    }
+    .Ok(finalize_attack_graph(nodes, edges, truncated))
+}
+
+/// Parses either a `blood-hunt-attack-graph/v1` snapshot or a `blood-hunt-report/v1` JSON report.
+pub fn parse_attack_graph_json(raw: [u8]) -> Result<AttackGraph, GraphDiffError> {
+    if raw.len() == 0u64 { return .Err(gd_err(.Parse, "empty JSON input")) }
+    if raw.len() > MAX_INGEST_BYTES { return .Err(gd_err(.Limit, "input exceeds MAX_INGEST_BYTES")) }
+    let root = std.json.Cursor.new(raw)
+    let kind_opt: Option<std.json.Kind> = try { .Some(root.kind()?) } catch { std.json.Bad { .. } => .None }
+    match kind_opt {
+        .Some(.Object) => {}
+        _ => return .Err(gd_err(.Parse, "input must be a JSON object"))
+    }
+    if gd_opt(root, "nodes") is .Some(nc) && gd_opt(root, "edges") is .Some(ec) {
+        let ncur = nc
+        let ecur = ec
+        return gd_parse_nodes_edges(mut ncur, mut ecur)
+    }
+    if gd_opt(root, "attack_graph") is .Some(agc) {
+        if gd_opt(agc, "nodes") is .Some(nc) && gd_opt(agc, "edges") is .Some(ec) {
+            let ncur = nc
+            let ecur = ec
+            return gd_parse_nodes_edges(mut ncur, mut ecur)
+        }
+    }
+    gd_synth_from_report_cursor(root)
+}
+
+fn gd_node_after(a: DiffNode, b: DiffNode) -> bool {
+    if a.tier != b.tier { return a.tier < b.tier }
+    a.key < b.key
+}
+
+fn gd_sort_nodes(mut xs: Vec<DiffNode>) {
+    let i: u64 = 1u64
+    while (i < xs.len()) {
+        let j = i
+        while (j > 0u64 && gd_node_after(xs[j], xs[j - 1u64])) {
+            let tmp = xs[j - 1u64].clone()
+            xs[j - 1u64] = xs[j].clone()
+            xs[j] = tmp
+            j -= 1u64
+        }
+        i += 1u64
+    }
+}
+
+fn gd_sort_edges(mut xs: Vec<DiffEdge>) {
+    let i: u64 = 1u64
+    while (i < xs.len()) {
+        let j = i
+        while (j > 0u64 && xs[j].key < xs[j - 1u64].key) {
+            let tmp = xs[j - 1u64].clone()
+            xs[j - 1u64] = xs[j].clone()
+            xs[j] = tmp
+            j -= 1u64
+        }
+        i += 1u64
+    }
+}
+
+fn gd_str_in(xs: [str], needle: str) -> bool {
+    for x in xs { if x == needle { break true } } else { false }
+}
+
+/// Computes the deterministic semantic diff and remediation proof between two AttackGraphs.
+pub fn diff_attack_graphs(baseline: AttackGraph, current: AttackGraph) -> GraphDiff {
+    let b_nmap: std.SecureMap<str, u64> = std.SecureMap.with_key(derive_sip_key("blood-hunt-gd-bmap"))
+    let c_nmap: std.SecureMap<str, u64> = std.SecureMap.with_key(derive_sip_key("blood-hunt-gd-cmap"))
+    let b_choke_set: std.SecureMap<str, bool> = std.SecureMap.with_key(derive_sip_key("blood-hunt-gd-bchk"))
+    let c_choke_set: std.SecureMap<str, bool> = std.SecureMap.with_key(derive_sip_key("blood-hunt-gd-cchk"))
+
+    for i in 0u64..baseline.nodes.len() {
+        let _ = b_nmap.insert(baseline.nodes[i].key.clone(), i)
+    }
+    for i in 0u64..current.nodes.len() {
+        let _ = c_nmap.insert(current.nodes[i].key.clone(), i)
+    }
+    for cp in baseline.choke_points {
+        let _ = b_choke_set.insert(cp.key.clone(), true)
+    }
+    for cp in current.choke_points {
+        let _ = c_choke_set.insert(cp.key.clone(), true)
+    }
+
+    let dnodes: Vec<DiffNode> = []
+    let n_added: u64 = 0u64
+    let n_removed: u64 = 0u64
+    let n_persisted: u64 = 0u64
+
+    for nd in baseline.nodes {
+        let in_cur = try { c_nmap.get(nd.key.clone())?; true } catch { std.NotFound { .. } => false }
+        let cb = try { b_choke_set.get(nd.key.clone())? } catch { std.NotFound { .. } => false }
+        let ca = try { c_choke_set.get(nd.key.clone())? } catch { std.NotFound { .. } => false }
+        if in_cur {
+            n_persisted += 1u64
+            dnodes.push(DiffNode {
+                key: nd.key.clone(), label: nd.label.clone(), kind: nd.kind.clone(),
+                tier: nd.tier, stage_idx: nd.stage_idx, severity: nd.severity, weight: nd.weight,
+                state: .Persisted, is_choke_before: cb, is_choke_after: ca
+            })
+        } else {
+            n_removed += 1u64
+            dnodes.push(DiffNode {
+                key: nd.key.clone(), label: nd.label.clone(), kind: nd.kind.clone(),
+                tier: nd.tier, stage_idx: nd.stage_idx, severity: nd.severity, weight: nd.weight,
+                state: .Removed, is_choke_before: cb, is_choke_after: false
+            })
+        }
+    }
+    for nd in current.nodes {
+        let in_base = try { b_nmap.get(nd.key.clone())?; true } catch { std.NotFound { .. } => false }
+        if in_base { continue }
+        let ca = try { c_choke_set.get(nd.key.clone())? } catch { std.NotFound { .. } => false }
+        n_added += 1u64
+        dnodes.push(DiffNode {
+            key: nd.key.clone(), label: nd.label.clone(), kind: nd.kind.clone(),
+            tier: nd.tier, stage_idx: nd.stage_idx, severity: nd.severity, weight: nd.weight,
+            state: .Added, is_choke_before: false, is_choke_after: ca
+        })
+    }
+    gd_sort_nodes(mut dnodes)
+
+    let b_emap: std.SecureMap<str, u64> = std.SecureMap.with_key(derive_sip_key("blood-hunt-gd-bemap"))
+    let c_emap: std.SecureMap<str, u64> = std.SecureMap.with_key(derive_sip_key("blood-hunt-gd-cemap"))
+    for i in 0u64..baseline.edges.len() {
+        let e = baseline.edges[i]
+        let ek = gd_edge_key(baseline.nodes[e.src].key, baseline.nodes[e.dst].key, e.kind)
+        let _ = b_emap.insert(ek, i)
+    }
+    for i in 0u64..current.edges.len() {
+        let e = current.edges[i]
+        let ek = gd_edge_key(current.nodes[e.src].key, current.nodes[e.dst].key, e.kind)
+        let _ = c_emap.insert(ek, i)
+    }
+
+    let dedges: Vec<DiffEdge> = []
+    let e_added: u64 = 0u64
+    let e_removed: u64 = 0u64
+    let e_persisted: u64 = 0u64
+    for e in baseline.edges {
+        let sk = baseline.nodes[e.src].key.clone()
+        let dk = baseline.nodes[e.dst].key.clone()
+        let ek = gd_edge_key(sk, dk, e.kind)
+        let in_cur = try { c_emap.get(ek.clone())?; true } catch { std.NotFound { .. } => false }
+        let st: DiffState = if in_cur { e_persisted += 1u64; .Persisted } else { e_removed += 1u64; .Removed }
+        dedges.push(DiffEdge { key: ek, src_key: sk, dst_key: dk, kind: e.kind.clone(), weight: e.weight, state: st })
+    }
+    for e in current.edges {
+        let sk = current.nodes[e.src].key.clone()
+        let dk = current.nodes[e.dst].key.clone()
+        let ek = gd_edge_key(sk, dk, e.kind)
+        let in_base = try { b_emap.get(ek.clone())?; true } catch { std.NotFound { .. } => false }
+        if in_base { continue }
+        e_added += 1u64
+        dedges.push(DiffEdge { key: ek, src_key: sk, dst_key: dk, kind: e.kind.clone(), weight: e.weight, state: .Added })
+    }
+    gd_sort_edges(mut dedges)
+
+    let b_has = baseline.shortest_path.len() >= 2u64
+    let c_has = current.shortest_path.len() >= 2u64
+    let b_hops = if b_has { baseline.shortest_path.len() - 1u64 } else { 0u64 }
+    let c_hops = if c_has { current.shortest_path.len() - 1u64 } else { 0u64 }
+    let path_status = if !b_has && !c_has { "clear" }
+        else if b_has && !c_has { "severed" }
+        else if !b_has && c_has { "introduced" }
+        else if c_hops < b_hops { "shortened" }
+        else if c_hops > b_hops { "lengthened" }
+        else { "unchanged" }
+
+    let rem_chokes: Vec<str> = []
+    let new_chokes: Vec<str> = []
+    let per_chokes: Vec<str> = []
+    for cp in baseline.choke_points {
+        let still = try { c_choke_set.get(cp.key.clone())?; true } catch { std.NotFound { .. } => false }
+        if still {
+            if !gd_str_in(per_chokes.view_of(), cp.key) { per_chokes.push(cp.key.clone()) }
+        } else {
+            if !gd_str_in(rem_chokes.view_of(), cp.key) { rem_chokes.push(cp.key.clone()) }
+        }
+    }
+    for cp in current.choke_points {
+        let was = try { b_choke_set.get(cp.key.clone())?; true } catch { std.NotFound { .. } => false }
+        if !was && !gd_str_in(new_chokes.view_of(), cp.key) { new_chokes.push(cp.key.clone()) }
+    }
+
+    let top_before = if baseline.choke_points.len() > 0u64 { baseline.choke_points[0].key.clone() } else { "" }
+    let top_after = if current.choke_points.len() > 0u64 { current.choke_points[0].key.clone() } else { "" }
+    let blast_before = if baseline.choke_points.len() > 0u64 { baseline.choke_points[0].blast_reduction_pct } else { 0u64 }
+    let blast_after = if current.choke_points.len() > 0u64 { current.choke_points[0].blast_reduction_pct } else { 0u64 }
+
+    let path_pen: u64 = if path_status == "introduced" { 250u64 } else if path_status == "shortened" { 150u64 } else { 0u64 }
+    let raw_reg = n_added * 25u64 + e_added * 15u64 + new_chokes.len() * 60u64 + path_pen
+    let reg_score = if raw_reg > 1000u64 { 1000u64 } else { raw_reg }
+
+    let has_reg = n_added > 0u64 || e_added > 0u64 || path_status == "introduced" || path_status == "shortened"
+    let has_imp = n_removed > 0u64 || e_removed > 0u64 || path_status == "severed" || path_status == "lengthened"
+    let verdict = if baseline.nodes.len() == 0u64 && current.nodes.len() == 0u64 { "clear" }
+        else if !has_reg && !has_imp { "unchanged" }
+        else if !has_reg && (path_status == "severed" || current.nodes.len() == 0u64) { "remediated" }
+        else if !has_reg && has_imp { "improved" }
+        else if has_reg && !has_imp { "regressed" }
+        else { "mixed" }
+
+    GraphDiff {
+        nodes: dnodes
+        edges: dedges
+        nodes_added: n_added
+        nodes_removed: n_removed
+        nodes_persisted: n_persisted
+        edges_added: e_added
+        edges_removed: e_removed
+        edges_persisted: e_persisted
+        baseline_components: baseline.base_components
+        current_components: current.base_components
+        baseline_path_hops: b_hops
+        current_path_hops: c_hops
+        baseline_has_path: b_has
+        current_has_path: c_has
+        baseline_target_stage: baseline.shortest_path_target_stage.clone()
+        current_target_stage: current.shortest_path_target_stage.clone()
+        path_status: path_status
+        top_choke_before: top_before
+        top_choke_after: top_after
+        blast_reduction_before: blast_before
+        blast_reduction_after: blast_after
+        remediated_chokes: rem_chokes
+        new_chokes: new_chokes
+        persisted_chokes: per_chokes
+        verdict: verdict
+        regression_score: reg_score
+        truncated: baseline.truncated || current.truncated
+    }
+}
+
+fn push_json_str_vec(mut out: std.bytes.Bytes, xs: [str]) {
+    out.push_byte(91u8)
+    for i in 0u64..xs.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        push_json_str(mut out, xs[i])
+    }
+    out.push_byte(93u8)
+}
+
+pub fn emit_graph_diff_json(d: GraphDiff) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("{\"schema\":\"blood-hunt-graph-diff/v1\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"verdict\":")
+    push_json_str(mut out, d.verdict)
+    out.push_str(",\"regression_score\":${d.regression_score},\"truncated\":${d.truncated}")
+    out.push_str(",\"summary\":{\"nodes_added\":${d.nodes_added},\"nodes_removed\":${d.nodes_removed},\"nodes_persisted\":${d.nodes_persisted},\"edges_added\":${d.edges_added},\"edges_removed\":${d.edges_removed},\"edges_persisted\":${d.edges_persisted},\"baseline_components\":${d.baseline_components},\"current_components\":${d.current_components}}")
+    out.push_str(",\"kill_chain\":{\"status\":")
+    push_json_str(mut out, d.path_status)
+    out.push_str(",\"baseline_has_path\":${d.baseline_has_path},\"current_has_path\":${d.current_has_path},\"baseline_hops\":${d.baseline_path_hops},\"current_hops\":${d.current_path_hops},\"baseline_target_stage\":")
+    push_json_str(mut out, d.baseline_target_stage)
+    out.push_str(",\"current_target_stage\":")
+    push_json_str(mut out, d.current_target_stage)
+    out.push_str("},\"choke_points\":{\"top_before\":")
+    push_json_str(mut out, d.top_choke_before)
+    out.push_str(",\"top_after\":")
+    push_json_str(mut out, d.top_choke_after)
+    out.push_str(",\"blast_reduction_before_pct\":${d.blast_reduction_before},\"blast_reduction_after_pct\":${d.blast_reduction_after},\"remediated\":")
+    push_json_str_vec(mut out, d.remediated_chokes.view_of())
+    out.push_str(",\"introduced\":")
+    push_json_str_vec(mut out, d.new_chokes.view_of())
+    out.push_str(",\"persisted\":")
+    push_json_str_vec(mut out, d.persisted_chokes.view_of())
+    out.push_str("},\"nodes\":[")
+    for i in 0u64..d.nodes.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let nd = d.nodes[i]
+        out.push_str("{\"key\":")
+        push_json_str(mut out, nd.key)
+        out.push_str(",\"label\":")
+        push_json_str(mut out, nd.label)
+        out.push_str(",\"kind\":")
+        push_json_str(mut out, nd.kind)
+        out.push_str(",\"tier\":${nd.tier},\"state\":")
+        push_json_str(mut out, diff_state_str(nd.state))
+        out.push_str(",\"is_choke_before\":${nd.is_choke_before},\"is_choke_after\":${nd.is_choke_after}}")
+    }
+    out.push_str("],\"edges\":[")
+    for i in 0u64..d.edges.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let e = d.edges[i]
+        out.push_str("{\"src_key\":")
+        push_json_str(mut out, e.src_key)
+        out.push_str(",\"dst_key\":")
+        push_json_str(mut out, e.dst_key)
+        out.push_str(",\"kind\":")
+        push_json_str(mut out, e.kind)
+        out.push_str(",\"state\":")
+        push_json_str(mut out, diff_state_str(e.state))
+        out.push_str("}")
+    }
+    out.push_str("]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_graph_diff_summary(d: GraphDiff) -> str {
+    let out = "blood-hunt diff v${VERSION} | verdict=${d.verdict} | regression_score=${d.regression_score}/1000\n"
+    out.push("Nodes: +${d.nodes_added} added, -${d.nodes_removed} removed, =${d.nodes_persisted} persisted\n")
+    out.push("Edges: +${d.edges_added} added, -${d.edges_removed} removed, =${d.edges_persisted} persisted\n")
+    out.push("Kill chain: ${d.path_status} (${d.baseline_path_hops} -> ${d.current_path_hops} hops)\n")
+    out.push("Choke points: remediated=${d.remediated_chokes.len()} introduced=${d.new_chokes.len()} persisted=${d.persisted_chokes.len()}\n")
+    if d.top_choke_after.len() > 0u64 {
+        out.push("Top remaining choke: ${d.top_choke_after} (blast_reduction=${d.blast_reduction_after}%)\n")
+    }
+    out
+}
+
+pub fn emit_graph_diff_md(d: GraphDiff) -> str {
+    let out = "## Attack-Graph Diff (`verdict: ${d.verdict}`, regression score: `${d.regression_score}/1000`)\n\n"
+    out.push("| Metric | Delta |\n|---|---|\n")
+    out.push("| Nodes | +${d.nodes_added} / -${d.nodes_removed} / =${d.nodes_persisted} |\n")
+    out.push("| Edges | +${d.edges_added} / -${d.edges_removed} / =${d.edges_persisted} |\n")
+    out.push("| Kill Chain | `${d.path_status}` (${d.baseline_path_hops} -> ${d.current_path_hops} hops) |\n")
+    out.push("| Components | ${d.baseline_components} -> ${d.current_components} |\n")
+    out.push("| Choke Points | remediated `${d.remediated_chokes.len()}`, introduced `${d.new_chokes.len()}`, persisted `${d.persisted_chokes.len()}` |\n")
+    if d.remediated_chokes.len() > 0u64 {
+        out.push("\n### Remediated Choke Points\n")
+        for k in d.remediated_chokes { out.push("- `${k}`\n") }
+    }
+    if d.new_chokes.len() > 0u64 {
+        out.push("\n### Newly Introduced Choke Points\n")
+        for k in d.new_chokes { out.push("- `${k}`\n") }
+    }
+    out
+}
+
+pub fn emit_graph_diff_svg(d: GraphDiff) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    let tier_counts: Vec<u64> = [0u64, 0u64, 0u64, 0u64]
+    let row_of: Vec<u64> = []
+    let pos_map: std.SecureMap<str, u64> = std.SecureMap.with_key(derive_sip_key("blood-hunt-gd-svgpos"))
+    for i in 0u64..d.nodes.len() {
+        let nd = d.nodes[i]
+        let ti = nd.tier.to_u64()
+        let t = if ti < 4u64 { ti } else { 3u64 }
+        row_of.push(tier_counts[t])
+        tier_counts[t] = tier_counts[t] + 1u64
+        let _ = pos_map.insert(nd.key.clone(), i)
+    }
+    let max_rows: u64 = 1u64
+    for tc in tier_counts { if tc > max_rows { max_rows = tc } }
+    let col_x: [u64; 4] = [24u64, 286u64, 548u64, 810u64]
+    let box_w: u64 = 196u64
+    let box_h: u64 = 36u64
+    let row_step: u64 = 52u64
+    let pad_top: u64 = 64u64
+    let svg_w: u64 = 1030u64
+    let svg_h: u64 = pad_top + max_rows * row_step + 46u64
+
+    let nx: Vec<u64> = []
+    let ny: Vec<u64> = []
+    for i in 0u64..d.nodes.len() {
+        let ti = d.nodes[i].tier.to_u64()
+        let t = if ti < 4u64 { ti } else { 3u64 }
+        nx.push(col_x[t])
+        ny.push(pad_top + row_of[i] * row_step)
+    }
+
+    let v_col = match d.verdict {
+        "remediated" => "#3fb950"
+        "improved" => "#3fb950"
+        "regressed" => "#f85149"
+        "mixed" => "#d29922"
+        _ => "#8b949e"
+    }
+
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${svg_w} ${svg_h}\" width=\"${svg_w}\" height=\"${svg_h}\" role=\"img\" aria-label=\"attack graph temporal diff\" style=\"background:#0d1117;border:1px solid #30363d;border-radius:8px;margin:10px 0\">")
+    out.push_str("<defs>")
+    out.push_str("<marker id=\"gdArrAdd\" markerWidth=\"8\" markerHeight=\"6\" refX=\"7\" refY=\"3\" orient=\"auto\"><path d=\"M0,0 L8,3 L0,6 z\" fill=\"#f85149\"/></marker>")
+    out.push_str("<marker id=\"gdArrRem\" markerWidth=\"8\" markerHeight=\"6\" refX=\"7\" refY=\"3\" orient=\"auto\"><path d=\"M0,0 L8,3 L0,6 z\" fill=\"#3fb950\"/></marker>")
+    out.push_str("<marker id=\"gdArrKeep\" markerWidth=\"7\" markerHeight=\"5\" refX=\"6\" refY=\"2.5\" orient=\"auto\"><path d=\"M0,0 L7,2.5 L0,5 z\" fill=\"#484f58\"/></marker>")
+    out.push_str("</defs>")
+    out.push_str("<text x=\"24\" y=\"24\" fill=\"#e6edf3\" font-family=\"monospace\" font-size=\"12\" font-weight=\"700\">Attack-Graph Diff | +${d.nodes_added} -${d.nodes_removed} =${d.nodes_persisted} nodes | +${d.edges_added} -${d.edges_removed} =${d.edges_persisted} edges</text>")
+    out.push_str("<text x=\"24\" y=\"40\" fill=\"${v_col}\" font-family=\"monospace\" font-size=\"10\">verdict=${html_escape(d.verdict)} | kill_chain=${html_escape(d.path_status)} (${d.baseline_path_hops} -&gt; ${d.current_path_hops} hops) | regression_score=${d.regression_score}/1000</text>")
+    out.push_str("<text x=\"122\" y=\"56\" fill=\"#8b949e\" font-size=\"10\" text-anchor=\"middle\" font-family=\"monospace\">TOOLS</text>")
+    out.push_str("<text x=\"384\" y=\"56\" fill=\"#8b949e\" font-size=\"10\" text-anchor=\"middle\" font-family=\"monospace\">ENTITIES</text>")
+    out.push_str("<text x=\"646\" y=\"56\" fill=\"#8b949e\" font-size=\"10\" text-anchor=\"middle\" font-family=\"monospace\">CORRELATIONS</text>")
+    out.push_str("<text x=\"908\" y=\"56\" fill=\"#8b949e\" font-size=\"10\" text-anchor=\"middle\" font-family=\"monospace\">ATT&amp;CK STAGES</text>")
+
+    for e in d.edges {
+        let si_opt: Option<u64> = try { .Some(pos_map.get(e.src_key.clone())?) } catch { std.NotFound { .. } => .None }
+        let di_opt: Option<u64> = try { .Some(pos_map.get(e.dst_key.clone())?) } catch { std.NotFound { .. } => .None }
+        let si = match si_opt { .Some(v) => v, .None => continue }
+        let di = match di_opt { .Some(v) => v, .None => continue }
+        let sx = nx[si] + box_w
+        let sy = ny[si] + box_h / 2u64
+        let dx = nx[di]
+        let dy = ny[di] + box_h / 2u64
+        let mx = (sx + dx) / 2u64
+        match e.state {
+            .Added => out.push_str("<path data-diff=\"added\" d=\"M${sx},${sy} C${mx},${sy} ${mx},${dy} ${dx},${dy}\" fill=\"none\" stroke=\"#f85149\" stroke-width=\"2.2\" marker-end=\"url(#gdArrAdd)\"/>")
+            .Removed => out.push_str("<path data-diff=\"removed\" d=\"M${sx},${sy} C${mx},${sy} ${mx},${dy} ${dx},${dy}\" fill=\"none\" stroke=\"#3fb950\" stroke-width=\"1.8\" stroke-dasharray=\"5,4\" marker-end=\"url(#gdArrRem)\"/>")
+            .Persisted => out.push_str("<path data-diff=\"persisted\" d=\"M${sx},${sy} C${mx},${sy} ${mx},${dy} ${dx},${dy}\" fill=\"none\" stroke=\"#484f58\" stroke-opacity=\"0.55\" stroke-width=\"1.2\" marker-end=\"url(#gdArrKeep)\"/>")
+        }
+    }
+
+    for i in 0u64..d.nodes.len() {
+        let nd = d.nodes[i]
+        let x = nx[i]
+        let y = ny[i]
+        let stroke = match nd.state {
+            .Added => "#f85149"
+            .Removed => "#3fb950"
+            .Persisted => if nd.is_choke_after { "#d29922" } else { "#30363d" }
+        }
+        let fill = match nd.state {
+            .Added => "#2d1215"
+            .Removed => "#0f2417"
+            .Persisted => "#161b22"
+        }
+        let dash = match nd.state {
+            .Removed => " stroke-dasharray=\"5,3\""
+            _ => ""
+        }
+        let prefix = match nd.state {
+            .Added => "+ "
+            .Removed => "- "
+            .Persisted => "= "
+        }
+        let lbl = html_escape("${prefix}${ag_trunc_lbl(nd.label, 22u64)}")
+        let sub_tag = if nd.is_choke_before && !nd.is_choke_after { "remediated choke" }
+            else if !nd.is_choke_before && nd.is_choke_after { "new choke" }
+            else if nd.is_choke_after { "choke" }
+            else { diff_state_str(nd.state) }
+        out.push_str("<g data-diff-node=\"${diff_state_str(nd.state)}\"><rect x=\"${x}\" y=\"${y}\" width=\"${box_w}\" height=\"${box_h}\" rx=\"6\" fill=\"${fill}\" stroke=\"${stroke}\" stroke-width=\"1.6\"${dash}/><text x=\"${x + 10u64}\" y=\"${y + 15u64}\" fill=\"#e6edf3\" font-family=\"monospace\" font-size=\"10.5\" font-weight=\"600\">${lbl}</text><text x=\"${x + 10u64}\" y=\"${y + 29u64}\" fill=\"#8b949e\" font-family=\"monospace\" font-size=\"9\">${html_escape(nd.kind)} · ${html_escape(sub_tag)}</text></g>")
+    }
+
+    let leg_y = svg_h - 16u64
+    out.push_str("<text x=\"24\" y=\"${leg_y}\" fill=\"#8b949e\" font-family=\"monospace\" font-size=\"10\">Legend: <tspan fill=\"#f85149\">+ added/regression</tspan> · <tspan fill=\"#3fb950\">- removed/remediated</tspan> · <tspan fill=\"#d29922\">choke point</tspan> · <tspan fill=\"#8b949e\">= persisted</tspan></text>")
+    out.push_str("</svg>")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn render_graph_diff(d: GraphDiff, fmt: str) -> Result<str, GraphDiffError> {
+    match std.text.ascii_lower_str(fmt.trim().clone()) {
+        "json" => .Ok(emit_graph_diff_json(d))
+        "svg" => .Ok(emit_graph_diff_svg(d))
+        "md" => .Ok(emit_graph_diff_md(d))
+        "markdown" => .Ok(emit_graph_diff_md(d))
+        "summary" => .Ok(emit_graph_diff_summary(d))
+        "text" => .Ok(emit_graph_diff_summary(d))
+        _ => .Err(gd_err(.Schema, "unsupported diff format '$fmt' (expected summary|json|md|svg)"))
+    }
+}
+
+pub fn diff_attack_graph_bytes(baseline_raw: [u8], current_raw: [u8], fmt: str) -> Result<str, GraphDiffError> {
+    let base_g = parse_attack_graph_json(baseline_raw)?
+    let cur_g = parse_attack_graph_json(current_raw)?
+    let d = diff_attack_graphs(base_g, cur_g)
+    render_graph_diff(d, fmt)
+}

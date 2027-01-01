@@ -478,6 +478,11 @@ pub fn build_attack_graph(r: HuntReport) -> AttackGraph {
         }
     }
 
+    finalize_attack_graph(nodes, edges, truncated)
+}
+
+/// Computes components, Tarjan articulation-point choke points, and BFS shortest kill-chain path.
+pub fn finalize_attack_graph(nodes: Vec<AttackNode>, edges: Vec<AttackEdge>, truncated: bool) -> AttackGraph {
     let n = nodes.len()
     let uadj = build_undirected_adj(n, edges.view_of())
     let base_res = count_components_skipping(n, uadj.view_of(), -1i64)
@@ -529,8 +534,8 @@ pub fn build_attack_graph(r: HuntReport) -> AttackGraph {
     }
 
     AttackGraph {
-        nodes: nodes
-        edges: edges
+        nodes: nodes.clone()
+        edges: edges.clone()
         base_components: base_comps
         shortest_path: sp.0
         shortest_path_edges: sp.1
