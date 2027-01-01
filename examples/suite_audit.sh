@@ -48,14 +48,14 @@ fetch_go_tool() {
   rm -rf "$tmp"
 }
 
-fetch_blood_tool blood-sbom v1.9.0  blood-sbom
-fetch_blood_tool bloodray   v9.2.1  bloodray
-fetch_blood_tool blood-evtx v0.13.0 blood-evtx
-fetch_blood_tool blood-pcap v0.13.0 blood-pcap
-fetch_blood_tool blood-yara v0.12.0 blood-yara
+fetch_blood_tool blood-sbom v1.10.0 blood-sbom
+fetch_blood_tool bloodray   v9.3.0  bloodray
+fetch_blood_tool blood-evtx v0.14.0 blood-evtx
+fetch_blood_tool blood-pcap v0.14.0 blood-pcap
+fetch_blood_tool blood-yara v0.13.0 blood-yara
 fetch_blood_tool blood-hunt v2.8.0  blood-hunt
 if [ "$(uname -m)" = "x86_64" ]; then
-  fetch_bundletrace v0.17.0
+  fetch_bundletrace v0.18.0
 else
   echo "suite_audit: bundletrace prebuilt Linux binary requires x86_64" >&2
   exit 1
