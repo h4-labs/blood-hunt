@@ -507,7 +507,7 @@ test "v1.6.0 ingests SARIF 2.1.0 codeFlows and bloodray-taint/v1 witness chains"
 }
 
 test "v1.7.0 HUNT-CORR-029 and HUNT-CORR-030 cross-tool correlation" {
-    assert builtin_corr_rules().len() == 38u64
+    assert builtin_corr_rules().len() == 39u64
 
     let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"dc01.evtx\",\"sigma_hits\":[{\"rule_id\":\"001a2b3c-4886-4000-8000-000000000031\",\"title\":\"ADCS SAN\",\"level\":\"high\",\"computer\":\"DC01\",\"tags\":[\"attack.t1649\"]}]}")
     let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"dc01.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-031\",\"severity\":\"medium\",\"src_ip\":\"DC01\",\"message\":\"DoH\"},{\"rule_id\":\"PCAP-SEC-033\",\"severity\":\"high\",\"src_ip\":\"DC01\",\"message\":\"ALPN\"}]}")
@@ -1170,4 +1170,19 @@ test "v2.13.0 in-toto Statement v1 attestations and subject digest hygiene" {
     let m16_ok = check_intoto_statement_model(true)
     let m16_mut = check_intoto_statement_model(false)
     assert !m16_ok.violated && m16_mut.violated
+}
+
+test "v2.14.0 PCAP-SEC-002/008, EVTX-TAMPER/CORR, BYARA-ENTROPY-001, and HUNT-CORR-039" {
+    let pc = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"cap.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-002\",\"severity\":\"high\",\"src_ip\":\"10.0.0.5\",\"message\":\"dns loop\"},{\"rule_id\":\"PCAP-SEC-008\",\"severity\":\"low\",\"src_ip\":\"10.0.0.5\",\"message\":\"truncated\"}]}")
+    let ev = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"host.evtx\",\"anomalies\":[{\"rule_id\":\"EVTX-TAMPER-005\",\"severity\":\"high\",\"computer\":\"WS01\",\"message\":\"skew\"},{\"rule_id\":\"EVTX-TAMPER-007\",\"severity\":\"high\",\"computer\":\"WS01\",\"message\":\"binxml cycle\"}],\"correlations\":[{\"rule_id\":\"EVTX-CORR-001\",\"severity\":\"high\",\"computer\":\"WS01\",\"title\":\"spray\"},{\"rule_id\":\"EVTX-CORR-004\",\"severity\":\"critical\",\"computer\":\"WS01\",\"title\":\"clear\"},{\"rule_id\":\"EVTX-CORR-005\",\"severity\":\"high\",\"computer\":\"WS01\",\"title\":\"priv\"}]}")
+    let yr = std.bytes.of_str("{\"schema\":\"blood-yara-report/v1\",\"source\":\"packed.bin\",\"matches\":[{\"rule_id\":\"BYARA-ENTROPY-001\",\"rule_name\":\"Packed\",\"severity\":\"medium\",\"tags\":[\"packing\"]}]}")
+    let fs: Vec<HuntFinding> = []
+    let ws: Vec<str> = []
+    ingest_artifact_json(pc.view_of(), "cap.json", mut fs, mut ws)
+    ingest_artifact_json(ev.view_of(), "ev.json", mut fs, mut ws)
+    ingest_artifact_json(yr.view_of(), "yr.json", mut fs, mut ws)
+    assert fs[0].tags.contains("cwe-776") && fs[0].tags.contains("anti-forensics")
+    assert fs[1].tags.contains("framing") && fs[1].tags.contains("anti-forensics")
+    assert has_corr(correlate_findings(fs, ws), "HUNT-CORR-039")
+    assert builtin_corr_rules().len() == 39u64
 }

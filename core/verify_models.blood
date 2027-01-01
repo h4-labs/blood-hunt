@@ -500,7 +500,7 @@ pub fn check_source_bound_matrix_model(enforce: bool) -> ModelResult {
     // Case 1: authentic matrix + matching source binds cleanly with source_bound=true
     states += 1u64
     let real_mx = build_diff_matrix([src_e.clone()], [], false)
-    let real_snap = MatrixSnapshot { version: "2.13.0", claimed_gate: real_mx.gate_verdict.clone(), matrix: real_mx, tampered: false, reasons: [] }
+    let real_snap = MatrixSnapshot { version: "2.14.0", claimed_gate: real_mx.gate_verdict.clone(), matrix: real_mx, tampered: false, reasons: [] }
     let r_ok = verify_matrix_snapshot_with_sources(real_snap, [src_e.clone()], MatrixVerifyPolicy { require_all: false, min_coverage: 1u64, max_score: 1000u64, expect_gate: "BLOCK", require_sources: true })
     if !r_ok.verified || !r_ok.source_bound || r_ok.sources_matched != 1u64 || r_ok.tampered { violated = true }
     // Case 2: forged domain metrics WITH consistently recomputed bundle_sha256 fool self-only verify, caught by source-bound verify
@@ -514,7 +514,7 @@ pub fn check_source_bound_matrix_model(enforce: bool) -> ModelResult {
         extra_metric: "", highlights: []
     }
     let rehashed_lie = build_diff_matrix([lie], [], false)
-    let lie_snap = MatrixSnapshot { version: "2.13.0", claimed_gate: "PASS", matrix: rehashed_lie, tampered: false, reasons: [] }
+    let lie_snap = MatrixSnapshot { version: "2.14.0", claimed_gate: "PASS", matrix: rehashed_lie, tampered: false, reasons: [] }
     let r_lie = if enforce {
         verify_matrix_snapshot_with_sources(lie_snap, [src_e.clone()], MatrixVerifyPolicy { require_all: false, min_coverage: 1u64, max_score: 1000u64, expect_gate: "", require_sources: true })
     } else {
@@ -524,7 +524,7 @@ pub fn check_source_bound_matrix_model(enforce: bool) -> ModelResult {
     // Case 3: missing required source fails policy without flagging tamper
     states += 1u64
     let real_mx3 = build_diff_matrix([src_e.clone()], [], false)
-    let real_snap3 = MatrixSnapshot { version: "2.13.0", claimed_gate: real_mx3.gate_verdict.clone(), matrix: real_mx3, tampered: false, reasons: [] }
+    let real_snap3 = MatrixSnapshot { version: "2.14.0", claimed_gate: real_mx3.gate_verdict.clone(), matrix: real_mx3, tampered: false, reasons: [] }
     let r_miss = verify_matrix_snapshot_with_sources(real_snap3, [], MatrixVerifyPolicy { require_all: false, min_coverage: 1u64, max_score: 1000u64, expect_gate: "", require_sources: true })
     if r_miss.verified || r_miss.tampered || r_miss.policy_violations.len() != 1u64 { violated = true }
     ModelResult { states_checked: states, violated: violated }
@@ -546,7 +546,7 @@ pub fn check_intoto_statement_model(enforce: bool) -> ModelResult {
     if !dm_stmt.contains("\"_type\":\"https://in-toto.io/Statement/v1\"") || !dm_stmt.contains("\"predicateType\":\"https://h4-labs.github.io/blood-hunt/predicates/diff-matrix/v1\"") || !dm_stmt.contains("\"name\":\"endpoint-evtx:blood-evtx\"") || !dm_stmt.contains(ok_e.sha256) {
         violated = true
     }
-    let snap_ok = MatrixSnapshot { version: "2.13.0", claimed_gate: "PASS", matrix: mx_ok, tampered: false, reasons: [] }
+    let snap_ok = MatrixSnapshot { version: "2.14.0", claimed_gate: "PASS", matrix: mx_ok, tampered: false, reasons: [] }
     let rec_ok = verify_matrix_snapshot_with_sources(snap_ok, [ok_e.clone()], MatrixVerifyPolicy { require_all: false, min_coverage: 1u64, max_score: 0u64, expect_gate: "PASS", require_sources: true })
     let dmode: IntotoDigestMode = if enforce { .StrictHex64 } else { .AllowAny }
     let mv_stmt = emit_matrix_receipt_intoto_checked(rec_ok, dmode)
@@ -564,7 +564,7 @@ pub fn check_intoto_statement_model(enforce: bool) -> ModelResult {
         extra_metric: "", highlights: []
     }
     let mx_bad = build_diff_matrix([bad_dig], [], false)
-    let snap_bad = MatrixSnapshot { version: "2.13.0", claimed_gate: "PASS", matrix: mx_bad, tampered: false, reasons: [] }
+    let snap_bad = MatrixSnapshot { version: "2.14.0", claimed_gate: "PASS", matrix: mx_bad, tampered: false, reasons: [] }
     let rec_bad = verify_matrix_snapshot(snap_bad, default_matrix_verify_policy())
     let stmt_bad = emit_matrix_receipt_intoto_checked(rec_bad, dmode)
     if stmt_bad.contains("\"digest\":{\"sha256\":\"deadbeef\"}") {
@@ -572,7 +572,7 @@ pub fn check_intoto_statement_model(enforce: bool) -> ModelResult {
     }
     // Case 3: tampered snapshot keeps verified=false and tampered=true in Statement v1 predicate
     states += 1u64
-    let snap_t = MatrixSnapshot { version: "2.13.0", claimed_gate: "PASS", matrix: build_diff_matrix([ok_e.clone()], [], false), tampered: true, reasons: ["forged"] }
+    let snap_t = MatrixSnapshot { version: "2.14.0", claimed_gate: "PASS", matrix: build_diff_matrix([ok_e.clone()], [], false), tampered: true, reasons: ["forged"] }
     let rec_t = verify_matrix_snapshot(snap_t, default_matrix_verify_policy())
     let stmt_t = emit_matrix_receipt_intoto_checked(rec_t, dmode)
     if !stmt_t.contains("\"verified\":false") || !stmt_t.contains("\"tampered\":true") {
