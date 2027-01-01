@@ -31,3 +31,9 @@ jobs:
             suite-audit-out/matrix.svg
             suite-audit-out/matrix.sarif
             suite-audit-out/matrix.junit.xml
+            suite-audit-out/matrix-receipt.txt
+            suite-audit-out/matrix-receipt.json
+            suite-audit-out/matrix-receipt.md
+            suite-audit-out/matrix-receipt.svg
+            suite-audit-out/matrix-receipt.sarif
+            suite-audit-out/matrix-receipt.junit.xml
