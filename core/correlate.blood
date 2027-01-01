@@ -84,6 +84,9 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
     let mem_rwx_ev: Vec<str> = []; let mem_rwx_tools: Vec<str> = []; let mem_rwx_ents: Vec<str> = []
     let tdiff_reg_ev: Vec<str> = []; let tdiff_reg_tools: Vec<str> = []; let tdiff_reg_ents: Vec<str> = []
     let sbom_diff_ev: Vec<str> = []; let sbom_diff_tools: Vec<str> = []; let sbom_diff_ents: Vec<str> = []
+    let evtx_diff_ev: Vec<str> = []; let evtx_diff_tools: Vec<str> = []; let evtx_diff_ents: Vec<str> = []
+    let pcap_diff_ev: Vec<str> = []; let pcap_diff_tools: Vec<str> = []; let pcap_diff_ents: Vec<str> = []
+    let yara_diff_ev: Vec<str> = []; let yara_diff_tools: Vec<str> = []; let yara_diff_ents: Vec<str> = []
 
     for f in findings {
         let lbl = "${f.tool}:${f.rule_id} (${f.artifact})"
@@ -295,6 +298,21 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             if sbom_diff_ev.len() < 8u64 { push_unique_str(mut sbom_diff_ev, lbl) }
             push_unique_str(mut sbom_diff_tools, f.tool)
             push_unique_str(mut sbom_diff_ents, f.entity)
+        }
+        if has_tag_prefix(f, "evtx-diff") && has_tag_prefix(f, "regression") {
+            if evtx_diff_ev.len() < 8u64 { push_unique_str(mut evtx_diff_ev, lbl) }
+            push_unique_str(mut evtx_diff_tools, f.tool)
+            push_unique_str(mut evtx_diff_ents, f.entity)
+        }
+        if has_tag_prefix(f, "pcap-diff") && has_tag_prefix(f, "regression") {
+            if pcap_diff_ev.len() < 8u64 { push_unique_str(mut pcap_diff_ev, lbl) }
+            push_unique_str(mut pcap_diff_tools, f.tool)
+            push_unique_str(mut pcap_diff_ents, f.entity)
+        }
+        if has_tag_prefix(f, "yara-diff") && has_tag_prefix(f, "regression") {
+            if yara_diff_ev.len() < 8u64 { push_unique_str(mut yara_diff_ev, lbl) }
+            push_unique_str(mut yara_diff_tools, f.tool)
+            push_unique_str(mut yara_diff_ents, f.entity)
         }
     }
 
@@ -630,6 +648,27 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
         let ev = merge_str_lists(tdiff_reg_ev.view_of(), rt_ev.view_of(), 12u64)
         match find_corr_rule("HUNT-CORR-032") {
             .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-032", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+            .None => {}
+        }
+    }
+    if evtx_diff_ev.len() > 0u64 && yara_diff_ev.len() > 0u64 {
+        let ts = merge_str_lists(evtx_diff_tools.view_of(), yara_diff_tools.view_of(), 16u64)
+        let es = merge_str_lists(evtx_diff_ents.view_of(), yara_diff_ents.view_of(), 16u64)
+        let ev = merge_str_lists(evtx_diff_ev.view_of(), yara_diff_ev.view_of(), 12u64)
+        match find_corr_rule("HUNT-CORR-033") {
+            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-033", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+            .None => {}
+        }
+    }
+    if pcap_diff_ev.len() > 0u64 && (evtx_diff_ev.len() > 0u64 || yara_diff_ev.len() > 0u64 || tdiff_reg_ev.len() > 0u64 || sbom_diff_ev.len() > 0u64) {
+        let ot_t = merge_str_lists(merge_str_lists(evtx_diff_tools.view_of(), yara_diff_tools.view_of(), 16u64).view_of(), merge_str_lists(tdiff_reg_tools.view_of(), sbom_diff_tools.view_of(), 16u64).view_of(), 16u64)
+        let ot_e = merge_str_lists(merge_str_lists(evtx_diff_ents.view_of(), yara_diff_ents.view_of(), 16u64).view_of(), merge_str_lists(tdiff_reg_ents.view_of(), sbom_diff_ents.view_of(), 16u64).view_of(), 16u64)
+        let ot_v = merge_str_lists(merge_str_lists(evtx_diff_ev.view_of(), yara_diff_ev.view_of(), 8u64).view_of(), merge_str_lists(tdiff_reg_ev.view_of(), sbom_diff_ev.view_of(), 8u64).view_of(), 8u64)
+        let ts = merge_str_lists(pcap_diff_tools.view_of(), ot_t.view_of(), 16u64)
+        let es = merge_str_lists(pcap_diff_ents.view_of(), ot_e.view_of(), 16u64)
+        let ev = merge_str_lists(pcap_diff_ev.view_of(), ot_v.view_of(), 12u64)
+        match find_corr_rule("HUNT-CORR-034") {
+            .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-034", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
             .None => {}
         }
     }

@@ -11,7 +11,7 @@ try:
     live.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 99, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}}) + "\n")
     live.stdin.flush()
     first = json.loads(live.stdout.readline())
-    assert first["id"] == 99 and first["result"]["serverInfo"]["version"] == "2.2.0", first
+    assert first["id"] == 99 and first["result"]["serverInfo"]["version"] == "2.3.0", first
     live.stdin.close()
     assert live.wait(timeout=10) == 0
 finally:
@@ -49,12 +49,12 @@ by_id = {m.get("id"): m for m in msgs}
 assert len(msgs) == 22
 assert by_id[1]["result"]["protocolVersion"] == "2026-07-28"
 assert by_id[1]["result"]["serverInfo"]["name"] == "blood-hunt"
-assert by_id[1]["result"]["serverInfo"]["version"] == "2.2.0"
+assert by_id[1]["result"]["serverInfo"]["version"] == "2.3.0"
 assert len(by_id[2]["result"]["tools"]) == 12
 sarif = json.loads(by_id[3]["result"]["content"][0]["text"])
 assert sarif["version"] == "2.1.0" and len(sarif["runs"][0]["results"]) >= 1
 assert "Scope: entity" in by_id[4]["result"]["content"][0]["text"]
-assert len(json.loads(by_id[5]["result"]["content"][0]["text"])["rules"]) == 32
+assert len(json.loads(by_id[5]["result"]["content"][0]["text"])["rules"]) == 34
 assert len(json.loads(by_id[6]["result"]["content"][0]["text"])["tags"]) >= 9
 assert "HUNT-CORR-009" in by_id[7]["result"]["content"][0]["text"]
 vm = json.loads(by_id[8]["result"]["content"][0]["text"])
@@ -83,4 +83,4 @@ assert by_id[10]["error"]["code"] == -32602
 assert by_id[11]["error"]["code"] == -32601
 assert by_id[12]["error"]["code"] == -32600
 assert sum(1 for m in msgs if m.get("id") is None and m.get("error", {}).get("code") == -32700) == 1
-print("MCP STDIO SUITE PASSED: 23/23 checks (streaming stdio, 12 tools, 10 models, 32 rules, attack-graph json+svg, graph-diff json+svg+navigator, junit, custody, navigator v4.5, tactics, errors -32600/-32601/-32602/-32700)")
+print("MCP STDIO SUITE PASSED: 23/23 checks (streaming stdio, 12 tools, 10 models, 34 rules, attack-graph json+svg, graph-diff json+svg+navigator, junit, custody, navigator v4.5, tactics, errors -32600/-32601/-32602/-32700)")

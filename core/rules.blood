@@ -226,6 +226,20 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             description: "Links a newly introduced inter-procedural taint regression from `bloodray taint-diff` (`bloodray-taint-diff/v1`) with active execution, persistence, or C2 telemetry in `blood-evtx`, `blood-pcap`, or `agenttap`."
             remediation: "Treat as an active regression exploit candidate: roll back the updated binary, isolate affected hosts, and verify remediation with a follow-up `taint-diff`."
         },
+        CorrRuleDoc {
+            id: "HUNT-CORR-033", title: "Endpoint EVTX Regression + Binary YARA/RWX/Entropy Regression"
+            severity: .Critical
+            tags: ["kill-chain", "evtx-diff", "yara-diff", "regression", "rwx", "attack.execution", "attack.defense-evasion", "attack.t1027"]
+            description: "Links a newly introduced `blood-evtx-diff/v1` Sigma/correlation/anomaly regression with a newly introduced `blood-yara-diff/v1` signature, RWX section (`BYARA-RWX-REG`), or high-entropy packing regression (`BYARA-ENTROPY-REG`)."
+            remediation: "Quarantine the newly introduced artifact, capture memory and EVTX forensics, roll back unapproved binary changes, and verify both diffs return `remediated`."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-034", title: "Network PCAP/JA4 Regression + Host/Binary/Supply-Chain Regression"
+            severity: .Critical
+            tags: ["kill-chain", "pcap-diff", "regression", "ja4", "supply-chain", "attack.command-and-control", "attack.t1071"]
+            description: "Links a newly introduced `blood-pcap-diff/v1` alert, weak JA4/JA4S handshake, DNS loop, or cleartext credential regression with a concurrent regression in `blood-evtx-diff/v1`, `blood-yara-diff/v1`, `bloodray-taint-diff/v1`, or `blood-sbom` diff."
+            remediation: "Block the newly observed network channel/JA4S endpoint, rotate exposed credentials, roll back the offending build or dependency update, and re-run cross-domain differential correlation."
+        },
     ]
 }
 

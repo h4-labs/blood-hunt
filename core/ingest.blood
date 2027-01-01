@@ -463,6 +463,65 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
         return
     }
 
+    // 1d. blood-evtx-diff/v1, blood-pcap-diff/v1, blood-yara-diff/v1 (unified forensic diff fabric)
+    if schema == "blood-evtx-diff/v1" || schema == "blood-pcap-diff/v1" || schema == "blood-yara-diff/v1" {
+        let tool_n = if schema == "blood-evtx-diff/v1" { "blood-evtx" }
+            else if schema == "blood-pcap-diff/v1" { "blood-pcap" }
+            else { "blood-yara" }
+        let fixed_id = if schema == "blood-evtx-diff/v1" { "BEVTX-DIFF-FIXED" }
+            else if schema == "blood-pcap-diff/v1" { "BPCAP-DIFF-FIXED" }
+            else { "BYARA-DIFF-FIXED" }
+        let intro_tag = if schema == "blood-evtx-diff/v1" { "evtx-diff" }
+            else if schema == "blood-pcap-diff/v1" { "pcap-diff" }
+            else { "yara-diff" }
+        let art = pick_nonempty(j_str(root, "head"), pick_nonempty(j_str(root, "base"), source_name))
+        let ent = normalize_entity(art)
+        match j_opt(root, "items") {
+            .Some(ic) => {
+                let icur = ic
+                loop (ii: u64 = 0u64) {
+                    if ii >= MAX_FINDINGS || out.len() >= MAX_FINDINGS { break }
+                    let it = match j_next_elem(mut icur) { .Some(x) => x, .None => break }
+                    let st = std.text.ascii_lower_str(j_str(it, "state"))
+                    let cat = std.text.ascii_lower_str(j_str(it, "category"))
+                    let rid = pick_nonempty(j_str(it, "rule_id"), fixed_id)
+                    let lbl = j_str(it, "label")
+                    if st == "fixed" {
+                        out.push(HuntFinding {
+                            tool: tool_n.clone(), source_file: source_name.clone(), rule_id: fixed_id.clone(),
+                            severity: .Info, artifact: art.clone(), entity: ent.clone(),
+                            timestamp: "", message: "remediated [$cat] $lbl",
+                            tags: ["diff", intro_tag.clone(), "remediated"]
+                        })
+                    } else if st == "introduced" {
+                        let tgs: Vec<str> = ["diff", intro_tag.clone(), "regression"]
+                        if cat == "ja4" || cat == "ja4s" { tgs.push("ja4") }
+                        if rid == "BYARA-RWX-REG" { tgs.push("rwx") }
+                        if rid == "BYARA-ENTROPY-REG" { tgs.push("packing") }
+                        if tool_n == "blood-evtx" { tgs.push("endpoint") }
+                        else if tool_n == "blood-pcap" { tgs.push("network") }
+                        else { tgs.push("malware") }
+                        out.push(HuntFinding {
+                            tool: tool_n.clone(), source_file: source_name.clone(), rule_id: rid,
+                            severity: parse_severity(j_str(it, "severity")), artifact: art.clone(), entity: ent.clone(),
+                            timestamp: "", message: "introduced [$cat] $lbl", tags: tgs
+                        })
+                    } else {
+                        let tgs: Vec<str> = ["diff", intro_tag.clone(), "persisted"]
+                        out.push(HuntFinding {
+                            tool: tool_n.clone(), source_file: source_name.clone(), rule_id: rid,
+                            severity: parse_severity(j_str(it, "severity")), artifact: art.clone(), entity: ent.clone(),
+                            timestamp: "", message: "persisted [$cat] $lbl", tags: tgs
+                        })
+                    }
+                    continue(ii + 1u64)
+                }
+            }
+            .None => {}
+        }
+        return
+    }
+
     // 2. blood-sbom-snapshot/v1
     if schema == "blood-sbom-snapshot/v1" {
         let art = j_str(root, "root_name")
