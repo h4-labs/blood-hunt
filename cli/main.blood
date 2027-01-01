@@ -13,6 +13,7 @@ fn usage() needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("  blood-hunt correlate <FILE1> [FILE2 ...] [--scope global|entity] [--exclude-tool TOOL] [--exclude-rule RULE_ID] [--baseline PREV_JSON] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json|sarif|md|mermaid|csv|html|custody|navigator|tactics|attack-graph|attack-graph-svg|junit]")
     std.sys.Stdio.eprintln("  blood-hunt diff <BASELINE_JSON> <CURRENT_JSON> [--format summary|json|md|svg|navigator] [--fail-on-regression]")
     std.sys.Stdio.eprintln("  blood-hunt diff-matrix <DIFF1> [DIFF2 ...] [--format summary|json|md|svg|sarif|junit] [--require-all] [--fail-on-regression]")
+    std.sys.Stdio.eprintln("  blood-hunt matrix-diff <BASE_MATRIX.json> <HEAD_MATRIX.json> [--format summary|json|md|svg|sarif|junit] [--fail-on-regression]")
     std.sys.Stdio.eprintln("  blood-hunt rules [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt tags [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt explain <RULE_ID>")
@@ -75,7 +76,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let m11 = check_diff_matrix_gate_model(false)
         let r12 = check_diff_matrix_export_model(true)
         let m12 = check_diff_matrix_export_model(false)
-        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated && !r4.violated && m4.violated && !r5.violated && m5.violated && !r6.violated && m6.violated && !r7.violated && m7.violated && !r8.violated && m8.violated && !r9.violated && m9.violated && !r10.violated && m10.violated && !r11.violated && m11.violated && !r12.violated && m12.violated
+        let r13 = check_matrix_diff_model(true)
+        let m13 = check_matrix_diff_model(false)
+        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated && !r4.violated && m4.violated && !r5.violated && m5.violated && !r6.violated && m6.violated && !r7.violated && m7.violated && !r8.violated && m8.violated && !r9.violated && m9.violated && !r10.violated && m10.violated && !r11.violated && m11.violated && !r12.violated && m12.violated && !r13.violated && m13.violated
         let _ = try { write_stdout_str("risk_score_bounds: ok=${!r1.violated} states=${r1.states_checked} mutant_caught=${m1.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("corr_dedup: ok=${!r2.violated} states=${r2.states_checked} mutant_caught=${m2.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("ingest_size_cap: ok=${!r3.violated} states=${r3.states_checked} mutant_caught=${m3.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
@@ -88,6 +91,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let _ = try { write_stdout_str("graph_diff_conservation: ok=${!r10.violated} states=${r10.states_checked} mutant_caught=${m10.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("diff_matrix_gate: ok=${!r11.violated} states=${r11.states_checked} mutant_caught=${m11.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("diff_matrix_export: ok=${!r12.violated} states=${r12.states_checked} mutant_caught=${m12.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        let _ = try { write_stdout_str("matrix_diff_trajectory: ok=${!r13.violated} states=${r13.states_checked} mutant_caught=${m13.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         return if ok { 0u8 } else { 1u8 }
     }
     if cmd == "rules" {
@@ -194,6 +198,49 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             .Ok(out_s) => {
                 let _ = try { write_stdout_str("${out_s}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
                 if fail_on_reg && m.gate_verdict == "BLOCK" { return 3u8 }
+                return 0u8
+            }
+            .Err(e) => { std.sys.Stdio.eprintln("blood-hunt: $e"); return 2u8 }
+        }
+    }
+    if cmd == "matrix-diff" {
+        let pfiles: Vec<str> = []
+        let pfmt = "summary"
+        let fail_on_reg = false
+        let pi: u64 = 1u64
+        loop {
+            if pi >= args.len() { break }
+            let a = args[pi].clone()
+            if (a == "--format" || a == "-f") && pi + 1u64 < args.len() { pfmt = args[pi + 1u64].clone(); pi += 2u64 }
+            else if a == "--fail-on-regression" { fail_on_reg = true; pi += 1u64 }
+            else if !a.starts_with("-") { pfiles.push(a); pi += 1u64 }
+            else { std.sys.Stdio.eprintln("blood-hunt: unexpected option '$a'"); return 2u8 }
+        }
+        if pfiles.len() != 2u64 {
+            std.sys.Stdio.eprintln("blood-hunt: matrix-diff requires <BASE_MATRIX.json> <HEAD_MATRIX.json>")
+            return 2u8
+        }
+        let b_raw = try { std.sys.Fs.read(pfiles[0])? } catch { std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("blood-hunt: failed to read '${pfiles[0]}'")
+            return 1u8
+        } }
+        let h_raw = try { std.sys.Fs.read(pfiles[1])? } catch { std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("blood-hunt: failed to read '${pfiles[1]}'")
+            return 1u8
+        } }
+        let b_res = match md_parse_snapshot(b_raw.view_of(), "base") {
+            .Ok(x) => x
+            .Err(msg) => { std.sys.Stdio.eprintln("blood-hunt: $msg"); return 2u8 }
+        }
+        let h_res = match md_parse_snapshot(h_raw.view_of(), "head") {
+            .Ok(x) => x
+            .Err(msg) => { std.sys.Stdio.eprintln("blood-hunt: $msg"); return 2u8 }
+        }
+        let rep = build_matrix_diff(b_res, h_res)
+        match render_matrix_diff(rep, pfmt) {
+            .Ok(out_s) => {
+                let _ = try { write_stdout_str("${out_s}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+                if fail_on_reg && matrix_diff_should_fail(rep) { return 3u8 }
                 return 0u8
             }
             .Err(e) => { std.sys.Stdio.eprintln("blood-hunt: $e"); return 2u8 }

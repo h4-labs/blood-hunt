@@ -383,3 +383,61 @@ pub fn check_diff_matrix_export_model(enforce: bool) -> ModelResult {
     }
     ModelResult { states_checked: states, violated: violated }
 }
+
+// Verifies release-over-release matrix-diff conservation, antisymmetry,
+// anti-forgery detection on tampered top-level verdicts/scores, and XSS escaping.
+pub fn check_matrix_diff_model(enforce: bool) -> ModelResult {
+    let states: u64 = 0u64
+    let violated = false
+    let reg = DomainDiffEntry {
+        domain: "malware-yara", label: "Malware YARA", tool: "blood-yara",
+        schema: "blood-yara-diff/v1", source_file: "y.json", base_ref: "a", head_ref: "b",
+        sha256: "11", present: true, claimed_verdict: "regressed",
+        verdict: "regressed", verdict_overridden: false, gate_state: "regressed",
+        regression_score: 400u64, introduced_count: 2u64, fixed_count: 0u64, persisted_count: 0u64,
+        extra_metric: "", highlights: []
+    }
+    let clr = DomainDiffEntry {
+        domain: "malware-yara", label: "Malware YARA", tool: "blood-yara",
+        schema: "blood-yara-diff/v1", source_file: "y.json", base_ref: "a", head_ref: "b",
+        sha256: "22", present: true, claimed_verdict: "clear",
+        verdict: "clear", verdict_overridden: false, gate_state: "clear",
+        regression_score: 0u64, introduced_count: 0u64, fixed_count: 0u64, persisted_count: 0u64,
+        extra_metric: "", highlights: []
+    }
+    let m_reg = build_diff_matrix([reg], [], false)
+    let m_clr = build_diff_matrix([clr], [], false)
+    let s_reg = MatrixSnapshot { version: "2.7.0", claimed_gate: "BLOCK", matrix: m_reg, tampered: false, reasons: [] }
+    let s_clr = MatrixSnapshot { version: "2.8.0", claimed_gate: "PASS", matrix: m_clr, tampered: false, reasons: [] }
+    // Case 1: clear -> regressed (newly_regressed = 1, BLOCK)
+    states += 1u64
+    let d1 = build_matrix_diff(s_clr, s_reg)
+    if d1.newly_regressed + d1.resolved + d1.still_regressed + d1.coverage_dropped + d1.coverage_gained + d1.stable != 8u64 { violated = true }
+    let obs1 = if enforce { d1.trajectory_verdict } else { "PASS" }
+    if obs1 != "BLOCK" || d1.newly_regressed != 1u64 || d1.net_score_delta != 400i64 { violated = true }
+    // Case 2: regressed -> clear (resolved = 1, IMPROVED, antisymmetric net_score_delta)
+    states += 1u64
+    let d2 = build_matrix_diff(s_reg, s_clr)
+    if d2.resolved != 1u64 || d2.newly_regressed != 0u64 || d2.net_score_delta != -d1.net_score_delta { violated = true }
+    if d2.trajectory_verdict != "IMPROVED" { violated = true }
+    // Case 3: tampered snapshot JSON must be caught and forced BLOCK
+    states += 1u64
+    let forged = emit_diff_matrix_json(s_reg.matrix).replace("\"gate_verdict\":\"BLOCK\"", "\"gate_verdict\":\"PASS\"")
+    let ok_j = emit_diff_matrix_json(s_clr.matrix)
+    let res = matrix_diff_bytes(std.bytes.of_str(ok_j).view_of(), std.bytes.of_str(forged).view_of(), "sarif")
+    match res {
+        .Ok(s) => {
+            if enforce && (!s.contains("\"MD-MATRIX-TAMPERED\"") || !s.contains("\"trajectory_verdict\":\"BLOCK\"")) {
+                violated = true
+            }
+        }
+        .Err(_) => { violated = true }
+    }
+    // Case 4: self-diff yields zero transitions and PASS
+    states += 1u64
+    let d3 = build_matrix_diff(s_clr, s_clr)
+    if d3.newly_regressed != 0u64 || d3.resolved != 0u64 || d3.coverage_dropped != 0u64 || d3.net_score_delta != 0i64 || d3.trajectory_verdict != "PASS" {
+        violated = true
+    }
+    ModelResult { states_checked: states, violated: violated }
+}

@@ -1023,7 +1023,7 @@ fn dm_push_sarif_result(mut out: std.bytes.Bytes, mut first: bool, rule_id: str,
     out.push_str("}}")
 }
 
-/// Emits OASIS SARIF 2.1.0 for the 6-domain release gate matrix (Code Scanning PR gates).
+/// Emits OASIS SARIF 2.1.0 for the 8-domain release gate matrix (Code Scanning PR gates).
 pub fn emit_diff_matrix_sarif(m: DiffMatrixReport) -> str {
     let out = std.bytes.Bytes.with_capacity(4096u64)
     out.push_str("{\"$$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"blood-hunt\",\"version\":")
@@ -1110,7 +1110,7 @@ fn dm_push_junit_case(mut out: std.bytes.Bytes, d: DomainDiffEntry, require_all:
     out.push_str("    <testcase classname=\"${cls}\" name=\"${nm}\"/>\n")
 }
 
-/// Emits strict XML-escaped JUnit XML for the 6-domain release gate matrix.
+/// Emits strict XML-escaped JUnit XML for the 8-domain release gate matrix.
 pub fn emit_diff_matrix_junit(m: DiffMatrixReport) -> str {
     let tests: u64 = m.domains.len() + m.extra_domains.len()
     let failures: u64 = 0u64
