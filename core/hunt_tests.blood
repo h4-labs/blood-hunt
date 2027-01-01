@@ -507,7 +507,7 @@ test "v1.6.0 ingests SARIF 2.1.0 codeFlows and bloodray-taint/v1 witness chains"
 }
 
 test "v1.7.0 HUNT-CORR-029 and HUNT-CORR-030 cross-tool correlation" {
-    assert builtin_corr_rules().len() == 32u64
+    assert builtin_corr_rules().len() == 34u64
 
     let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"dc01.evtx\",\"sigma_hits\":[{\"rule_id\":\"001a2b3c-4886-4000-8000-000000000031\",\"title\":\"ADCS SAN\",\"level\":\"high\",\"computer\":\"DC01\",\"tags\":[\"attack.t1649\"]}]}")
     let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"dc01.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-031\",\"severity\":\"medium\",\"src_ip\":\"DC01\",\"message\":\"DoH\"},{\"rule_id\":\"PCAP-SEC-033\",\"severity\":\"high\",\"src_ip\":\"DC01\",\"message\":\"ALPN\"}]}")
@@ -706,4 +706,32 @@ test "v2.2.0 ingests bloodray-taint-diff/v1 and blood-sbom diff, fires HUNT-CORR
     assert nav.contains("\"techniqueID\":\"T1059\"") && nav.contains("\"#3fb950\"")
     assert nav.contains("\"techniqueID\":\"T1053\"") && nav.contains("\"#d29922\"")
     assert nav.contains("\"techniqueID\":\"T1071\"") && nav.contains("\"#f85149\"")
+}
+
+test "v2.3.0 unified differential fabric correlates evtx-diff, pcap-diff, yara-diff & ignores fixed-only" {
+    let ediff = std.bytes.of_str("{\"schema\":\"blood-evtx-diff/v1\",\"head\":\"dc2.evtx\",\"items\":[{\"state\":\"introduced\",\"category\":\"sigma\",\"rule_id\":\"SIG-2\",\"severity\":\"critical\",\"label\":\"LSASS access\"}]}")
+    let ydiff = std.bytes.of_str("{\"schema\":\"blood-yara-diff/v1\",\"head\":\"drop.bin\",\"items\":[{\"state\":\"introduced\",\"category\":\"meta\",\"rule_id\":\"BYARA-RWX-REG\",\"severity\":\"critical\",\"label\":\"RWX sections increased (0 -> 1)\"}]}")
+    let pdiff = std.bytes.of_str("{\"schema\":\"blood-pcap-diff/v1\",\"head\":\"cap2.pcap\",\"items\":[{\"state\":\"introduced\",\"category\":\"ja4s\",\"rule_id\":\"PCAP-TLS-WEAK\",\"severity\":\"high\",\"label\":\"ja4s=t120200_bad\"}]}")
+    let fs: Vec<HuntFinding> = []
+    let ws: Vec<str> = []
+    ingest_artifact_json(ediff.view_of(), "ediff.json", mut fs, mut ws)
+    ingest_artifact_json(ydiff.view_of(), "ydiff.json", mut fs, mut ws)
+    ingest_artifact_json(pdiff.view_of(), "pdiff.json", mut fs, mut ws)
+    assert ws.len() == 0u64
+    let rep = correlate_findings(fs, ws)
+    assert has_corr(rep, "HUNT-CORR-033")
+    assert has_corr(rep, "HUNT-CORR-034")
+
+    // Fixed-only forensic diffs must NOT fire HUNT-CORR-033/034
+    let efix = std.bytes.of_str("{\"schema\":\"blood-evtx-diff/v1\",\"head\":\"dc2.evtx\",\"items\":[{\"state\":\"fixed\",\"category\":\"sigma\",\"rule_id\":\"SIG-2\",\"severity\":\"critical\",\"label\":\"fixed\"}]}")
+    let yfix = std.bytes.of_str("{\"schema\":\"blood-yara-diff/v1\",\"head\":\"drop.bin\",\"items\":[{\"state\":\"fixed\",\"category\":\"meta\",\"rule_id\":\"BYARA-RWX-REG\",\"severity\":\"critical\",\"label\":\"fixed\"}]}")
+    let pfix = std.bytes.of_str("{\"schema\":\"blood-pcap-diff/v1\",\"head\":\"cap2.pcap\",\"items\":[{\"state\":\"fixed\",\"category\":\"ja4s\",\"rule_id\":\"PCAP-TLS-WEAK\",\"severity\":\"high\",\"label\":\"fixed\"}]}")
+    let f2: Vec<HuntFinding> = []
+    let w2: Vec<str> = []
+    ingest_artifact_json(efix.view_of(), "efix.json", mut f2, mut w2)
+    ingest_artifact_json(yfix.view_of(), "yfix.json", mut f2, mut w2)
+    ingest_artifact_json(pfix.view_of(), "pfix.json", mut f2, mut w2)
+    let rep_fix = correlate_findings(f2, w2)
+    assert !has_corr(rep_fix, "HUNT-CORR-033")
+    assert !has_corr(rep_fix, "HUNT-CORR-034")
 }
