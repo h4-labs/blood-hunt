@@ -48,14 +48,14 @@ fetch_go_tool() {
   rm -rf "$tmp"
 }
 
-fetch_blood_tool blood-sbom v1.10.0 blood-sbom
-fetch_blood_tool bloodray   v9.3.0  bloodray
-fetch_blood_tool blood-evtx v0.14.0 blood-evtx
-fetch_blood_tool blood-pcap v0.14.0 blood-pcap
-fetch_blood_tool blood-yara v0.13.0 blood-yara
+fetch_blood_tool blood-sbom v1.11.0 blood-sbom
+fetch_blood_tool bloodray   v9.4.0  bloodray
+fetch_blood_tool blood-evtx v0.15.0 blood-evtx
+fetch_blood_tool blood-pcap v0.15.0 blood-pcap
+fetch_blood_tool blood-yara v0.14.0 blood-yara
 fetch_blood_tool blood-hunt v2.13.0 blood-hunt
 if [ "$(uname -m)" = "x86_64" ]; then
-  fetch_bundletrace v0.19.0
+  fetch_bundletrace v0.20.0
 else
   echo "suite_audit: bundletrace prebuilt Linux binary requires x86_64" >&2
   exit 1
@@ -398,4 +398,31 @@ corr_ids = {c.get("rule_id") for c in corr_rep.get("correlations", [])}
 assert "HUNT-CORR-037" in corr_ids, f"HUNT-CORR-037 missing from real-binary correlation: {corr_ids}, warnings={corr_rep.get('warnings')}"
 assert not any("unrecognized JSON report schema" in w for w in corr_rep.get("warnings", [])), f"unexpected schema warnings: {corr_rep.get('warnings')}"
 print(f"suite_audit: real-binary MCP 2026-07-28 E2E verified (ocsf_lines={len(ocsf_lines)}, recon={sorted(recon_ids)}, corr=HUNT-CORR-037)")
+
+# Verify uniform in-toto Statement v1 output across all 6 updated flagship tools (strict 64-hex lowercase subject digests)
+intoto_specs = [
+    ("blood-sbom-scan", [str(bin_dir / "blood-sbom"), "scan", str(bin_dir / "blood-hunt"), "--format", "intoto"], "/sbom-scan/v1"),
+    ("blood-sbom-diff", [str(bin_dir / "blood-sbom"), "diff", str(d / "reports" / "blood-yara-sbom.json"), str(d / "reports" / "blood-hunt-sbom.json"), "--format", "intoto"], "/sbom-diff/v1"),
+    ("blood-evtx-report", [str(bin_dir / "blood-evtx"), "detect", str(d / "fixtures" / "sample.evtx"), "--format", "intoto"], "/evtx-report/v1"),
+    ("blood-evtx-diff", [str(bin_dir / "blood-evtx"), "diff", str(d / "reports" / "sample-evtx.json"), str(d / "reports" / "sample-evtx.json"), "--format", "intoto"], "/evtx-diff/v1"),
+    ("blood-pcap-report", [str(bin_dir / "blood-pcap"), "detect", str(d / "fixtures" / "sample.pcap"), "--format", "intoto"], "/pcap-report/v1"),
+    ("blood-pcap-diff", [str(bin_dir / "blood-pcap"), "diff", str(d / "reports" / "sample-pcap.json"), str(d / "reports" / "sample-pcap.json"), "--format", "intoto"], "/pcap-diff/v1"),
+    ("blood-yara-report", [str(bin_dir / "blood-yara"), "scan", str(bin_dir / "blood-yara"), "--format", "intoto"], "/yara-report/v1"),
+    ("blood-yara-diff", [str(bin_dir / "blood-yara"), "diff", str(d / "reports" / "blood-yara-self.json"), str(d / "reports" / "blood-hunt-yara.json"), "--format", "intoto"], "/yara-diff/v1"),
+    ("bloodray-taint", [str(bin_dir / "bloodray"), "taint", str(bin_dir / "blood-yara"), "--section", ".text", "--count", "32", "--format", "intoto"], "/taint/v1"),
+    ("bloodray-taint-diff", [str(bin_dir / "bloodray"), "taint-diff", str(bin_dir / "blood-yara"), str(bin_dir / "blood-hunt"), "--count", "3", "--format", "intoto"], "/taint-diff/v1"),
+    ("bundletrace-scan", [str(bin_dir / "bundletrace"), "scan", str(d / "fixtures" / "bt-a"), "--format", "intoto"], "/scan/v1"),
+    ("bundletrace-diff", [str(bin_dir / "bundletrace"), "diff", str(d / "fixtures" / "bt-a"), str(d / "fixtures" / "bt-b"), "--format", "intoto"], "/diff/v1"),
+]
+for label, cmd, pred_suffix in intoto_specs:
+    p = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    doc = json.loads(p.stdout)
+    assert doc.get("_type") == "https://in-toto.io/Statement/v1", f"{label}: bad _type"
+    assert doc.get("predicateType", "").endswith(pred_suffix), f"{label}: bad predicateType {doc.get('predicateType')}"
+    subs = doc.get("subject", [])
+    assert len(subs) >= 1, f"{label}: empty subject"
+    for s in subs:
+        h = s.get("digest", {}).get("sha256", "")
+        assert re.fullmatch(r"[0-9a-f]{64}", h), f"{label}: bad sha256 {h}"
+print(f"suite_audit: verified {len(intoto_specs)}/12 cross-suite in-toto Statement v1 attestations (strict 64-hex subjects)")
 PYEOF
