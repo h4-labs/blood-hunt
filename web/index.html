@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:;">
-<title>blood-hunt v2.7.0 — Offline Zero-Authority Incident Studio</title>
+<title>blood-hunt v2.8.0 — Offline Zero-Authority Incident Studio</title>
 <style>
   :root { --bg:#0d1117; --panel:#161b22; --panel2:#1c2128; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --ok:#3fb950; --blue:#58a6ff; --red:#ff7b72; --amber:#f0883e; --yellow:#d29922; }
   * { box-sizing:border-box; }
@@ -52,8 +52,8 @@
 </head>
 <body>
 <header>
-  <div class="brand">blood-hunt <span class="badge accent">v2.7.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
-  <div><span class="badge">36 HUNT-CORR rules</span> <span class="badge">0 WASM imports</span> <span class="badge">caps: [] core</span> <span class="badge">Tarjan + Diff + 8-Domain Gate</span></div>
+  <div class="brand">blood-hunt <span class="badge accent">v2.8.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
+  <div><span class="badge">36 HUNT-CORR rules</span> <span class="badge">0 WASM imports</span> <span class="badge">caps: [] core</span> <span class="badge">Tarjan + 8-Domain Gate + Matrix-Diff</span></div>
 </header>
 <main>
   <label class="drop" id="dropZone">
@@ -70,6 +70,7 @@
     </select>
     <button class="btn" id="openDiffBtn">Attack-Graph Diff</button>
     <button class="btn" id="openMatrixBtn">8-Domain Gate Matrix</button>
+    <button class="btn" id="openTrajBtn">Matrix Trajectory</button>
     <button class="btn hidden" id="dlHtmlBtn">Download Offline HTML Dossier</button>
     <button class="btn hidden" id="dlAgSvgBtn">Download Attack Graph SVG</button>
     <button class="btn hidden" id="dlAgJsonBtn">Download Attack Graph JSON</button>
@@ -88,6 +89,7 @@
       <button class="tab" data-tab="custody">Chain of Custody</button>
       <button class="tab" data-tab="diff">Graph Diff</button>
       <button class="tab" data-tab="matrix">Gate Matrix</button>
+      <button class="tab" data-tab="traj">Matrix Trajectory</button>
       <button class="tab" data-tab="exports">Exports</button>
     </div>
     <section id="tab-attack">
@@ -157,6 +159,30 @@
       <div class="status" id="matrixSummary" style="margin-bottom:8px">Click Load 8-Domain Gate Demo to verify all 8 tools locally inside <code>blood-hunt.wasm</code> (<code>0</code> imports).</div>
       <div class="graph-wrap" id="matrixSvgBox"></div>
     </section>
+    <section id="tab-traj" class="hidden">
+      <div class="toolbar">
+        <button class="btn primary" id="trajDemoBtn">Load Release Trajectory Demo</button>
+        <button class="btn" id="trajRunBtn">Compare Matrices</button>
+        <button class="btn" id="trajTamperBtn">Simulate Tamper (PASS)</button>
+        <button class="btn hidden" id="dlTrajSvgBtn">Download Trajectory SVG</button>
+        <button class="btn hidden" id="dlTrajJsonBtn">Download Trajectory JSON</button>
+        <button class="btn hidden" id="dlTrajMdBtn">Download Trajectory Markdown</button>
+        <button class="btn hidden" id="dlTrajSarifBtn">Download Trajectory SARIF</button>
+        <button class="btn hidden" id="dlTrajJunitBtn">Download Trajectory JUnit</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0">
+        <div>
+          <label for="trajBaseIn" style="color:var(--dim);font-size:11px">Baseline <code>blood-hunt-diff-matrix/v1</code> JSON</label>
+          <textarea id="trajBaseIn" rows="7" style="width:100%;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"></textarea>
+        </div>
+        <div>
+          <label for="trajHeadIn" style="color:var(--dim);font-size:11px">Head <code>blood-hunt-diff-matrix/v1</code> JSON</label>
+          <textarea id="trajHeadIn" rows="7" style="width:100%;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"></textarea>
+        </div>
+      </div>
+      <div class="status" id="trajSummary" style="margin-bottom:8px">Compare two <code>blood-hunt-diff-matrix/v1</code> snapshots with double anti-forgery recomputation inside <code>blood-hunt.wasm</code> (<code>0</code> imports).</div>
+      <div class="graph-wrap" id="trajSvgBox"></div>
+    </section>
     <section id="tab-exports" class="hidden">
       <div class="toolbar">
         <button class="btn" data-fmt="attack-graph">Attack Graph JSON</button>
@@ -175,7 +201,7 @@
       <pre class="out" id="exportOut">Select an export format above.</pre>
     </section>
   </div>
-  <footer>blood-hunt v2.7.0 — Pure Blood <code>0.0.30</code> (<code>deps: []</code>, <code>caps: []</code> core; 0-import <code>wasm32</code>). Strict CSP, zero external requests.</footer>
+  <footer>blood-hunt v2.8.0 — Pure Blood <code>0.0.30</code> (<code>deps: []</code>, <code>caps: []</code> core; 0-import <code>wasm32</code>). Strict CSP, zero external requests.</footer>
 </main>
 <script>
 (() => {
@@ -278,6 +304,7 @@
   }
 
   let lastDiffSvg = "", lastDiffJson = "", lastDiffMd = "", lastMatrixSvg = "", lastMatrixJson = "", lastMatrixMd = "", lastMatrixSarif = "", lastMatrixJunit = "";
+  let lastTrajSvg = "", lastTrajJson = "", lastTrajMd = "", lastTrajSarif = "", lastTrajJunit = "";
 
   function mountSvg(container, svgText) {
     container.textContent = "";
@@ -501,12 +528,12 @@
   $("viewTabs").addEventListener("click", ev => {
     const btn = ev.target.closest("button.tab"); if (!btn) return;
     $("viewTabs").querySelectorAll("button.tab").forEach(b => b.classList.toggle("active", b === btn));
-    ["attack","graph","alerts","tactics","swimlanes","custody","diff","matrix","exports"].forEach(t => $(`tab-${t}`).classList.toggle("hidden", t !== btn.dataset.tab));
+    ["attack","graph","alerts","tactics","swimlanes","custody","diff","matrix","traj","exports"].forEach(t => $(`tab-${t}`).classList.toggle("hidden", t !== btn.dataset.tab));
   });
   $("openDiffBtn").addEventListener("click", () => {
     $("results").classList.remove("hidden");
     $("viewTabs").querySelectorAll("button.tab").forEach(b => b.classList.toggle("active", b.dataset.tab === "diff"));
-    ["attack","graph","alerts","tactics","swimlanes","custody","diff","matrix","exports"].forEach(t => $(`tab-${t}`).classList.toggle("hidden", t !== "diff"));
+    ["attack","graph","alerts","tactics","swimlanes","custody","diff","matrix","traj","exports"].forEach(t => $(`tab-${t}`).classList.toggle("hidden", t !== "diff"));
     if (!$("diffBaseIn").value.trim() && wasmModule) loadDiffDemo();
   });
   function callMatrixWasm(bundleStr, fmt) {
@@ -578,9 +605,105 @@
   $("openMatrixBtn").addEventListener("click", () => {
     $("results").classList.remove("hidden");
     $("viewTabs").querySelectorAll("button.tab").forEach(b => b.classList.toggle("active", b.dataset.tab === "matrix"));
-    ["attack","graph","alerts","tactics","swimlanes","custody","diff","matrix","exports"].forEach(t => $(`tab-${t}`).classList.toggle("hidden", t !== "matrix"));
+    ["attack","graph","alerts","tactics","swimlanes","custody","diff","matrix","traj","exports"].forEach(t => $(`tab-${t}`).classList.toggle("hidden", t !== "matrix"));
     if (!$("matrixIn").value.trim() && wasmModule) loadMatrixDemo();
   });
+  function callMatrixDiffWasm(baseStr, headStr, fmt) {
+    const inst = new WebAssembly.Instance(wasmModule, {});
+    const w = inst.exports;
+    if (typeof w.__wasm_call_ctors === "function") w.__wasm_call_ctors();
+    const enc = new TextEncoder(), dec = new TextDecoder();
+    const bU = enc.encode(baseStr), hU = enc.encode(headStr), fU = enc.encode(fmt);
+    const bL = Math.max(1, bU.length), hL = Math.max(1, hU.length), fL = Math.max(1, fU.length);
+    const bP = w.blood_alloc(bL, 16) >>> 0, hP = w.blood_alloc(hL, 16) >>> 0, fP = w.blood_alloc(fL, 16) >>> 0;
+    let outCap = Math.max(131072, (bU.length + hU.length) * 3), outP = w.blood_alloc(outCap, 16) >>> 0, trapped = false;
+    try {
+      new Uint8Array(w.memory.buffer, bP, bU.length).set(bU);
+      new Uint8Array(w.memory.buffer, hP, hU.length).set(hU);
+      new Uint8Array(w.memory.buffer, fP, fU.length).set(fU);
+      let n = w.bhunt_matrix_diff(bP, bU.length, hP, hU.length, fP, fU.length, outP, outCap);
+      if (n < 0) {
+        w.blood_free(outP, outCap); outCap = (-n) + 128; outP = w.blood_alloc(outCap, 16) >>> 0;
+        n = w.bhunt_matrix_diff(bP, bU.length, hP, hU.length, fP, fU.length, outP, outCap);
+      }
+      return dec.decode(new Uint8Array(w.memory.buffer, outP, n));
+    } catch (e) { trapped = true; throw e; }
+    finally { if (!trapped) { w.blood_free(bP, bL); w.blood_free(hP, hL); w.blood_free(fP, fL); w.blood_free(outP, outCap); } }
+  }
+  function runTraj() {
+    if (!wasmModule) return;
+    const bTxt = $("trajBaseIn").value.trim(), hTxt = $("trajHeadIn").value.trim();
+    if (!bTxt || !hTxt) { $("trajSummary").textContent = "Provide both baseline and head diff-matrix JSON snapshots."; return; }
+    lastTrajJson = callMatrixDiffWasm(bTxt, hTxt, "json");
+    const r = JSON.parse(lastTrajJson);
+    if (r.error) { $("trajSummary").textContent = `Trajectory error: ${r.error}`; $("trajSvgBox").textContent = ""; return; }
+    lastTrajSvg = callMatrixDiffWasm(bTxt, hTxt, "svg");
+    lastTrajMd = callMatrixDiffWasm(bTxt, hTxt, "md");
+    lastTrajSarif = callMatrixDiffWasm(bTxt, hTxt, "sarif");
+    lastTrajJunit = callMatrixDiffWasm(bTxt, hTxt, "junit");
+    $("trajSummary").textContent = `TRAJECTORY=${r.trajectory_verdict} | gate=${r.base_gate}->${r.head_gate} | composite=${r.base_composite_score}->${r.head_composite_score} (${r.net_score_delta >= 0 ? "+" : ""}${r.net_score_delta}) | new_reg=${r.newly_regressed} resolved=${r.resolved} drop=${r.coverage_dropped} gain=${r.coverage_gained} | tampered=base:${r.base_tampered},head:${r.head_tampered}`;
+    mountSvg($("trajSvgBox"), lastTrajSvg);
+    ["dlTrajSvgBtn","dlTrajJsonBtn","dlTrajMdBtn","dlTrajSarifBtn","dlTrajJunitBtn"].forEach(id => $(id).classList.remove("hidden"));
+  }
+  function loadTrajDemo() {
+    const row = (domain, label, tool, verdict, score, intro, fixed, pers) => ({
+      domain, label, tool, present: true, claimed_verdict: verdict, verdict, regression_score: score,
+      introduced_count: intro, fixed_count: fixed, persisted_count: pers, sha256: `${domain}-v1`
+    });
+    const baseM = {
+      schema: "blood-hunt-diff-matrix/v1", version: "2.7.0", gate_verdict: "BLOCK", coverage: "partial", require_all: false,
+      domains_reported: 7, domains_missing: 1, composite_score: 500,
+      domains: [
+        row("binary-taint","Binary Taint","bloodray","regressed",300,1,0,0),
+        row("supply-chain","Supply Chain","blood-sbom","clear",0,0,0,0),
+        row("endpoint-evtx","Endpoint EVTX","blood-evtx","regressed",200,1,0,0),
+        row("network-pcap","Network PCAP","blood-pcap","clear",0,0,0,0),
+        row("malware-yara","Malware YARA","blood-yara","clear",0,0,0,0),
+        row("bundle-asar","Bundle JS/ASAR","bundletrace","clear",0,0,0,0),
+        row("agent-dfir","AI-Agent DFIR","agentir","clear",0,0,0,0)
+      ]
+    };
+    const headM = {
+      schema: "blood-hunt-diff-matrix/v1", version: "2.8.0", gate_verdict: "BLOCK", coverage: "full", require_all: true,
+      domains_reported: 8, domains_missing: 0, composite_score: 450,
+      domains: [
+        row("binary-taint","Binary Taint","bloodray","remediated",0,0,1,0),
+        row("supply-chain","Supply Chain","blood-sbom","clear",0,0,0,0),
+        row("endpoint-evtx","Endpoint EVTX","blood-evtx","regressed",200,1,0,0),
+        row("network-pcap","Network PCAP","blood-pcap","regressed",150,1,0,0),
+        row("malware-yara","Malware YARA","blood-yara","clear",0,0,0,0),
+        row("bundle-asar","Bundle JS/ASAR","bundletrace","clear",0,0,0,0),
+        row("agent-dfir","AI-Agent DFIR","agentir","clear",0,0,0,0),
+        row("agent-mcp","MCP Runtime","agenttap","regressed",100,1,0,0)
+      ]
+    };
+    $("trajBaseIn").value = JSON.stringify(baseM, null, 2);
+    $("trajHeadIn").value = JSON.stringify(headM, null, 2);
+    runTraj();
+  }
+  $("openTrajBtn").addEventListener("click", () => {
+    $("results").classList.remove("hidden");
+    $("viewTabs").querySelectorAll("button.tab").forEach(b => b.classList.toggle("active", b.dataset.tab === "traj"));
+    ["attack","graph","alerts","tactics","swimlanes","custody","diff","matrix","traj","exports"].forEach(t => $(`tab-${t}`).classList.toggle("hidden", t !== "traj"));
+    if (!$("trajBaseIn").value.trim() && wasmModule) loadTrajDemo();
+  });
+  $("trajDemoBtn").addEventListener("click", loadTrajDemo);
+  $("trajRunBtn").addEventListener("click", runTraj);
+  $("trajTamperBtn").addEventListener("click", () => {
+    if (!$("trajHeadIn").value.trim()) loadTrajDemo();
+    try {
+      const h = JSON.parse($("trajHeadIn").value);
+      h.gate_verdict = "PASS";
+      h.composite_score = 0;
+      $("trajHeadIn").value = JSON.stringify(h, null, 2);
+      runTraj();
+    } catch (e) { $("trajSummary").textContent = `Invalid head JSON: ${e.message}`; }
+  });
+  $("dlTrajSvgBtn").addEventListener("click", () => dlText(lastTrajSvg, "image/svg+xml;charset=utf-8", "blood-hunt-matrix-diff.svg"));
+  $("dlTrajJsonBtn").addEventListener("click", () => dlText(lastTrajJson, "application/json;charset=utf-8", "blood-hunt-matrix-diff.json"));
+  $("dlTrajMdBtn").addEventListener("click", () => dlText(lastTrajMd, "text/markdown;charset=utf-8", "blood-hunt-matrix-diff.md"));
+  $("dlTrajSarifBtn").addEventListener("click", () => dlText(lastTrajSarif, "application/sarif+json;charset=utf-8", "blood-hunt-matrix-diff.sarif"));
+  $("dlTrajJunitBtn").addEventListener("click", () => dlText(lastTrajJunit, "application/xml;charset=utf-8", "blood-hunt-matrix-diff.junit.xml"));
   $("matrixDemoBtn").addEventListener("click", loadMatrixDemo);
   $("matrixRunBtn").addEventListener("click", runMatrix);
   $("matrixStrictChk").addEventListener("change", runMatrix);

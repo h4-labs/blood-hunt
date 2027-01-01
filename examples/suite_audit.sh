@@ -60,8 +60,8 @@ else
   echo "suite_audit: bundletrace prebuilt Linux binary requires x86_64" >&2
   exit 1
 fi
-fetch_go_tool agentir  v0.13.0 agentir
-fetch_go_tool agenttap v0.15.0 agenttap
+fetch_go_tool agentir  v0.14.0 agentir
+fetch_go_tool agenttap v0.16.0 agenttap
 
 # Scan the real blood-hunt Linux ELF64 binary with blood-sbom, bloodray, and blood-yara
 "${BIN_DIR}/blood-sbom" scan "${BIN_DIR}/blood-hunt" --format sarif > "$OUT_DIR/reports/blood-hunt-sbom.sarif"
