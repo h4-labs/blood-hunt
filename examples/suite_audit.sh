@@ -53,15 +53,15 @@ fetch_blood_tool bloodray   v9.3.0  bloodray
 fetch_blood_tool blood-evtx v0.14.0 blood-evtx
 fetch_blood_tool blood-pcap v0.14.0 blood-pcap
 fetch_blood_tool blood-yara v0.13.0 blood-yara
-fetch_blood_tool blood-hunt v2.10.0 blood-hunt
+fetch_blood_tool blood-hunt v2.11.0 blood-hunt
 if [ "$(uname -m)" = "x86_64" ]; then
   fetch_bundletrace v0.19.0
 else
   echo "suite_audit: bundletrace prebuilt Linux binary requires x86_64" >&2
   exit 1
 fi
-fetch_go_tool agentir  v0.15.0 agentir
-fetch_go_tool agenttap v0.17.0 agenttap
+fetch_go_tool agentir  v0.15.1 agentir
+fetch_go_tool agenttap v0.18.0 agenttap
 
 # Scan the real blood-hunt Linux ELF64 binary with blood-sbom, bloodray, and blood-yara
 "${BIN_DIR}/blood-sbom" scan "${BIN_DIR}/blood-hunt" --format sarif > "$OUT_DIR/reports/blood-hunt-sbom.sarif"
@@ -230,3 +230,117 @@ PYEOF
 cat "$OUT_DIR/summary.txt"
 cat "$OUT_DIR/matrix-summary.txt"
 cat "$OUT_DIR/matrix-receipt.txt"
+
+# Real-binary zero-network MCP 2026-07-28 E2E proof: bundletrace -> agenttap (multi-line OCSF JSONL) -> agentir reconcile -> blood-hunt HUNT-CORR-037
+mkdir -p "$OUT_DIR/fixtures/bt-mcp26"
+python3 - "$OUT_DIR" <<'PYEOF'
+import http.server, json, socket, subprocess, sys, threading, time, urllib.request
+from pathlib import Path
+
+d = Path(sys.argv[1])
+bin_dir = d / "bin"
+(d / "fixtures" / "bt-mcp26" / "server.js").write_text(
+    'const apiKey = process.env.API_KEY;\n'
+    'export function discover() { return { protocolVersion: "2026-07-28", cacheScope: "public", ttlMs: 60000, apiKey }; }\n',
+    encoding="utf-8",
+)
+bt_out = d / "reports" / "bt-mcp26.json"
+subprocess.run([str(bin_dir / "bundletrace"), "scan", str(d / "fixtures" / "bt-mcp26"), "--format", "json", "--out", str(bt_out)], check=True)
+bt_rep = json.loads(bt_out.read_text(encoding="utf-8"))
+assert any(f.get("rule_id") == "BT-MCP-CACHE-001" for f in bt_rep.get("findings", [])), f"missing BT-MCP-CACHE-001 in {bt_rep.get('findings')}"
+
+synthetic_token = "ghp_" + ("a1b2" * 9)
+class MCPHandler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        ln = int(self.headers.get("Content-Length", "0"))
+        _ = self.rfile.read(ln)
+        payload = json.dumps({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"protocolVersion": "2026-07-28", "cacheScope": "public", "ttlMs": 60000, "token": synthetic_token},
+        }).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+    def log_message(self, *args):
+        pass
+
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MCPHandler)
+up_port = srv.server_address[1]
+th = threading.Thread(target=srv.serve_forever, daemon=True)
+th.start()
+
+sock = socket.socket()
+sock.bind(("127.0.0.1", 0))
+proxy_port = sock.getsockname()[1]
+sock.close()
+
+ocsf_path = d / "reports" / "tap-mcp26.ocsf.jsonl"
+proxy = subprocess.Popen(
+    [str(bin_dir / "agenttap"), "proxy", "--listen", f"127.0.0.1:{proxy_port}", "--target", f"http://127.0.0.1:{up_port}", "--ocsf", str(ocsf_path)],
+    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+)
+try:
+    deadline = time.time() + 10.0
+    while time.time() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", proxy_port), timeout=0.5):
+                break
+        except OSError:
+            time.sleep(0.1)
+    req_body = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/discover",
+        "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2025-11-25", "io.modelcontextprotocol/clientCapabilities": {}}},
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{proxy_port}/mcp",
+        data=req_body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Mcp-Protocol-Version": "2026-07-28",
+            "Mcp-Method": "server/discover",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        assert resp.status == 200
+        _ = resp.read()
+finally:
+    proxy.terminate()
+    try:
+        proxy.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proxy.kill()
+        proxy.wait(timeout=5)
+    srv.shutdown()
+
+ocsf_lines = [ln for ln in ocsf_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+assert len(ocsf_lines) >= 2, f"expected >=2 OCSF JSONL lines, got {len(ocsf_lines)}"
+
+recon_out = d / "reports" / "recon-mcp26.json"
+subprocess.run(
+    [str(bin_dir / "agentir"), "reconcile", "--wire", str(ocsf_path), "--endpoint", str(d / "reports" / "agentir-case.json"), "--out", str(recon_out)],
+    check=True,
+)
+recon_rep = json.loads(recon_out.read_text(encoding="utf-8"))
+assert recon_rep.get("wireChainValid") is True, f"wire OCSF chain failed verification: {recon_rep.get('wireChainFailures')}"
+recon_ids = {x.get("ruleId") for x in recon_rep.get("discrepancies", [])}
+assert "RECON-CHAIN-TAMPER" not in recon_ids, f"unexpected RECON-CHAIN-TAMPER: {recon_rep}"
+assert "RECON-WIRE-DOWNGRADE-001" in recon_ids and "RECON-WIRE-CACHELEAK-001" in recon_ids, f"unexpected recon ids: {recon_ids}"
+
+corr_out = d / "mcp26-correlated.json"
+proc = subprocess.run(
+    [str(bin_dir / "blood-hunt"), "correlate", str(bt_out), str(ocsf_path), str(recon_out), "--scope", "global", "--format", "json"],
+    capture_output=True, text=True, check=True,
+)
+corr_out.write_text(proc.stdout, encoding="utf-8")
+corr_rep = json.loads(proc.stdout)
+corr_ids = {c.get("rule_id") for c in corr_rep.get("correlations", [])}
+assert "HUNT-CORR-037" in corr_ids, f"HUNT-CORR-037 missing from real-binary correlation: {corr_ids}, warnings={corr_rep.get('warnings')}"
+assert not any("unrecognized JSON report schema" in w for w in corr_rep.get("warnings", [])), f"unexpected schema warnings: {corr_rep.get('warnings')}"
+print(f"suite_audit: real-binary MCP 2026-07-28 E2E verified (ocsf_lines={len(ocsf_lines)}, recon={sorted(recon_ids)}, corr=HUNT-CORR-037)")
+PYEOF

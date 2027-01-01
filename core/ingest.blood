@@ -213,7 +213,72 @@ fn j_str_array(cur: std.json.Cursor, name: str) -> Vec<str> {
     out
 }
 
+priv const MAX_JSONL_LINES: u64 = 8192u64
+
+fn is_jsonl_source(source_name: str, raw: [u8]) -> bool {
+    let low = std.text.ascii_lower_str(source_name.trim().clone())
+    if low.ends_with(".jsonl") || low.ends_with(".ndjson") { return true }
+    // Also detect multi-line OCSF NDJSON streams even without a .jsonl extension
+    // when line 1 is a complete single-line JSON object containing "class_uid".
+    let n = raw.len()
+    let i: u64 = 0u64
+    loop {
+        if i >= n { return false }
+        let b = raw[i]
+        if b == 10u8 { break }
+        i += 1u64
+    }
+    if i + 1u64 >= n { return false }
+    let first_end = if i > 0u64 && raw[i - 1u64] == 13u8 { i - 1u64 } else { i }
+    if first_end < 10u64 { return false }
+    let first_s = std.text.from_utf8_lossy(raw[0u64..first_end])
+    let ft = first_s.trim()
+    ft.starts_with("{") && ft.ends_with("}") && ft.contains("\"class_uid\"")
+}
+
 pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFinding>, mut warnings: Vec<str>) {
+    if raw.len() == 0u64 { return }
+    if raw.len() > MAX_INGEST_BYTES {
+        warnings.push("skipped oversized input (${raw.len()} B): $source_name")
+        return
+    }
+    if !is_jsonl_source(source_name, raw) {
+        ingest_single_json_object(raw, source_name, mut out, mut warnings)
+        return
+    }
+    let n = raw.len()
+    let start: u64 = 0u64
+    let lines_seen: u64 = 0u64
+    loop {
+        if start >= n { break }
+        if lines_seen >= MAX_JSONL_LINES || out.len() >= MAX_FINDINGS {
+            warnings.push("reached JSONL line or finding cap: $source_name")
+            break
+        }
+        let end = start
+        loop {
+            if end >= n || raw[end] == 10u8 { break }
+            end += 1u64
+        }
+        let s = start
+        let e = end
+        loop {
+            if s < e && (raw[s] == 32u8 || raw[s] == 9u8 || raw[s] == 13u8) { s += 1u64; continue }
+            break
+        }
+        loop {
+            if e > s && (raw[e - 1u64] == 32u8 || raw[e - 1u64] == 9u8 || raw[e - 1u64] == 13u8) { e -= 1u64; continue }
+            break
+        }
+        if e > s {
+            ingest_single_json_object(raw[s..e], source_name, mut out, mut warnings)
+            lines_seen += 1u64
+        }
+        start = if end < n { end + 1u64 } else { n }
+    }
+}
+
+fn ingest_single_json_object(raw: [u8], source_name: str, mut out: Vec<HuntFinding>, mut warnings: Vec<str>) {
     if raw.len() == 0u64 { return }
     if raw.len() > MAX_INGEST_BYTES {
         warnings.push("skipped oversized input (${raw.len()} B): $source_name")
@@ -1011,8 +1076,10 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
         }
         return
     }
-    if schema.starts_with("bundletrace") || schema.starts_with("agentir") || schema.starts_with("agenttap") || j_opt(root, "class_uid").is_some() {
-        let inferred = if schema.starts_with("bundletrace") { "bundletrace" }
+    let root_tool_name = match j_opt(root, "tool") { .Some(tc) => j_str(tc, "name"), .None => "" }
+    let is_bt_native = schema.starts_with("bundletrace") || std.text.ascii_lower_str(root_tool_name.trim().clone()) == "bundletrace"
+    if is_bt_native || schema.starts_with("agentir") || schema.starts_with("agenttap") || j_opt(root, "class_uid").is_some() {
+        let inferred = if is_bt_native { "bundletrace" }
             else if schema.starts_with("agentir") { "agentir" }
             else if schema.starts_with("agenttap") { "agenttap" }
             else {
@@ -1033,7 +1100,7 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                     let f = match j_next_elem(mut fcur) { .Some(x) => x, .None => break }
                     let rid = j_str(f, "rule_id")
                     let rid_v = if rid.len() > 0u64 { rid } else { j_str(f, "id") }
-                    let f_path = j_str(f, "path")
+                    let f_path = pick_nonempty(j_str(f, "path"), j_str(f, "file"))
                     let art_v = pick_nonempty(f_path, tgt_val)
                     let tgs = j_str_array(f, "tags")
                     enrich_rule_tags(inferred, rid_v, mut tgs)
