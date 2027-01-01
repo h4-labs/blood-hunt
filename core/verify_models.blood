@@ -441,3 +441,49 @@ pub fn check_matrix_diff_model(enforce: bool) -> ModelResult {
     }
     ModelResult { states_checked: states, violated: violated }
 }
+
+// Model #14: Zero-trust matrix-verify catches forged verdicts/scores/digests and enforces policy assertions.
+pub fn check_matrix_verify_model(enforce: bool) -> ModelResult {
+    let states: u64 = 0u64
+    let violated = false
+    let clr = DomainDiffEntry {
+        domain: "malware-yara", label: "Malware YARA", tool: "blood-yara",
+        schema: "blood-yara-diff/v1", source_file: "y.json", base_ref: "a", head_ref: "b",
+        sha256: "aa", present: true, claimed_verdict: "clear",
+        verdict: "clear", verdict_overridden: false, gate_state: "clear",
+        regression_score: 0u64, introduced_count: 0u64, fixed_count: 0u64, persisted_count: 0u64,
+        extra_metric: "", highlights: []
+    }
+    let reg = DomainDiffEntry {
+        domain: "agent-mcp", label: "MCP Runtime", tool: "agenttap",
+        schema: "agenttap-diff/v1", source_file: "m.json", base_ref: "a", head_ref: "b",
+        sha256: "bb", present: true, claimed_verdict: "regressed",
+        verdict: "regressed", verdict_overridden: false, gate_state: "regressed",
+        regression_score: 400u64, introduced_count: 1u64, fixed_count: 0u64, persisted_count: 0u64,
+        extra_metric: "", highlights: []
+    }
+    let m_ok = build_diff_matrix([clr], [], false)
+    let m_reg = build_diff_matrix([reg], [], false)
+    let s_ok = MatrixSnapshot { version: "2.9.0", claimed_gate: "PASS", matrix: m_ok, tampered: false, reasons: [] }
+    let s_reg = MatrixSnapshot { version: "2.9.0", claimed_gate: "BLOCK", matrix: m_reg, tampered: false, reasons: [] }
+    // Case 1: clean snapshot passes default & matching expect_gate policy
+    states += 1u64
+    let r1 = verify_matrix_snapshot(s_ok, MatrixVerifyPolicy { require_all: false, min_coverage: 1u64, max_score: 0u64, expect_gate: "PASS" })
+    if !r1.verified || r1.tampered || r1.receipt_sha256.len() != 64u64 { violated = true }
+    // Case 2: policy failure (require_all + max_score) fails without flagging tamper
+    states += 1u64
+    let r2 = verify_matrix_snapshot(s_reg, MatrixVerifyPolicy { require_all: true, min_coverage: 8u64, max_score: 100u64, expect_gate: "PASS" })
+    if r2.verified || r2.tampered || r2.policy_violations.len() != 4u64 { violated = true }
+    // Case 3: forged JSON snapshot must fail integrity check when enforced
+    states += 1u64
+    let forged = emit_diff_matrix_json(s_reg.matrix).replace("\"gate_verdict\":\"BLOCK\"", "\"gate_verdict\":\"PASS\"")
+    let res = matrix_verify_bytes(std.bytes.of_str(forged).view_of(), std.bytes.of_str("{}").view_of(), "json")
+    match res {
+        .Ok(js) => {
+            let obs_ok = if enforce { js.contains("\"verified\":false") && js.contains("\"tampered\":true") } else { js.contains("\"verified\":true") }
+            if !obs_ok { violated = true }
+        }
+        .Err(_) => { violated = true }
+    }
+    ModelResult { states_checked: states, violated: violated }
+}

@@ -46,7 +46,7 @@ const bundle = [
 ].join("\x1e");
 const repGlobal = JSON.parse(await runCall(new TextEncoder().encode(bundle), "json"));
 assert.equal(repGlobal.schema, "blood-hunt-report/v1");
-assert.equal(repGlobal.version, "2.8.0");
+assert.equal(repGlobal.version, "2.9.0");
 assert.equal(repGlobal.bundle_sha256.length, 64);
 assert.equal(repGlobal.evidence_digests.length, 3);
 assert.ok(repGlobal.correlations.some((c) => c.rule_id === "HUNT-CORR-001"));
@@ -250,5 +250,44 @@ assert.equal(mdSarif.version, "2.1.0");
 assert.ok(mdSarif.runs[0].results.some((r) => r.ruleId === "MD-NEW-REGRESSION"));
 const mdJunit = await runMatrixDiff(cleanDm, JSON.stringify(dmObj), "junit");
 assert.ok(mdJunit.startsWith('<?xml version="1.0"') && mdJunit.includes('type="newly_regressed"'));
-console.log("PASS [9/9]: bhunt_matrix_diff release-over-release trajectory JSON/SVG/SARIF/JUnit/anti-forgery verified in 0-import wasm32");
+console.log("PASS [9/10]: bhunt_matrix_diff release-over-release trajectory JSON/SVG/SARIF/JUnit/anti-forgery verified in 0-import wasm32");
+
+async function runMatrixVerify(mxJson, polJson, fmt) {
+  const { instance } = await WebAssembly.instantiate(mod, {});
+  const w = instance.exports;
+  if (typeof w.__wasm_call_ctors === "function") w.__wasm_call_ctors();
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const mU = enc.encode(mxJson), pU = enc.encode(polJson), fU = enc.encode(fmt);
+  const mL = Math.max(mU.length, 1), pL = Math.max(pU.length, 1), fL = Math.max(fU.length, 1);
+  let outCap = 65536;
+  let mP = w.blood_alloc(mL, 16) >>> 0, pP = w.blood_alloc(pL, 16) >>> 0, fP = w.blood_alloc(fL, 16) >>> 0, outP = w.blood_alloc(outCap, 16) >>> 0;
+  let trapped = false;
+  try {
+    new Uint8Array(w.memory.buffer, mP, mU.length).set(mU);
+    new Uint8Array(w.memory.buffer, pP, pU.length).set(pU);
+    new Uint8Array(w.memory.buffer, fP, fU.length).set(fU);
+    let n = w.bhunt_matrix_verify(mP, mU.length, pP, pU.length, fP, fU.length, outP, outCap);
+    if (n < 0) {
+      w.blood_free(outP, outCap); outCap = (-n) + 64; outP = w.blood_alloc(outCap, 16) >>> 0;
+      n = w.bhunt_matrix_verify(mP, mU.length, pP, pU.length, fP, fU.length, outP, outCap);
+    }
+    assert.ok(n >= 0);
+    return dec.decode(new Uint8Array(w.memory.buffer, outP, n));
+  } catch (e) { trapped = true; throw e; }
+  finally { if (!trapped) { w.blood_free(mP, mL); w.blood_free(pP, pL); w.blood_free(fP, fL); w.blood_free(outP, outCap); } }
+}
+
+const mvOk = JSON.parse(await runMatrixVerify(cleanDm, JSON.stringify({ min_coverage: 1, max_score: 0, expect_gate: "PASS" }), "json"));
+assert.equal(mvOk.schema, "blood-hunt-matrix-receipt/v1");
+assert.equal(mvOk.verified, true);
+assert.equal(mvOk.tampered, false);
+assert.match(mvOk.receipt_sha256, /^[0-9a-f]{64}$/);
+const mvBad = JSON.parse(await runMatrixVerify(JSON.stringify({ ...JSON.parse(JSON.stringify(dmObj)), gate_verdict: "PASS" }), JSON.stringify({ require_all: true }), "sarif"));
+assert.equal(mvBad.version, "2.1.0");
+assert.equal(mvBad.runs[0].properties.verified, false);
+assert.ok(mvBad.runs[0].results.some((r) => r.ruleId === "MV-MATRIX-TAMPERED"));
+assert.ok(mvBad.runs[0].results.some((r) => r.ruleId === "MV-POLICY-VIOLATION"));
+const mvSvg = await runMatrixVerify(JSON.stringify({ ...JSON.parse(JSON.stringify(dmObj)), gate_verdict: "PASS" }), "{}", "svg");
+assert.ok(mvSvg.includes('data-verified="false"') && mvSvg.includes('data-tampered="true"') && !mvSvg.includes("<script"));
+console.log("PASS [10/10]: bhunt_matrix_verify integrity receipt JSON/SARIF/SVG/policy verified in 0-import wasm32");
 console.log("ALL WASM32 NODE RUNTIME TESTS PASSED");

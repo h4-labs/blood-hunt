@@ -993,3 +993,56 @@ test "v2.8.0 matrix-diff conservation and antisymmetry hold on random matrix pai
     assert fwd.net_score_delta == -rev.net_score_delta
     assert fwd.still_regressed == rev.still_regressed
 }
+
+test "v2.9.0 matrix-verify emits tamper-evident receipt in JSON, SVG, SARIF 2.1.0, and JUnit XML" {
+    let reg = DomainDiffEntry {
+        domain: "agent-mcp", label: "MCP<script>", tool: "agenttap",
+        schema: "agenttap-diff/v1", source_file: "m.json", base_ref: "a", head_ref: "b",
+        sha256: "deadbeef", present: true, claimed_verdict: "regressed",
+        verdict: "regressed", verdict_overridden: false, gate_state: "regressed",
+        regression_score: 300u64, introduced_count: 1u64, fixed_count: 0u64, persisted_count: 0u64,
+        extra_metric: "", highlights: []
+    }
+    let m = build_diff_matrix([reg], [], false)
+    let raw = emit_diff_matrix_json(m)
+    let ok_j = match matrix_verify_bytes(std.bytes.of_str(raw).view_of(), std.bytes.of_str("{\"min_coverage\":1,\"max_score\":500,\"expect_gate\":\"BLOCK\"}").view_of(), "json") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert ok_j.contains("\"schema\":\"blood-hunt-matrix-receipt/v1\"") && ok_j.contains("\"verified\":true") && ok_j.contains("\"tampered\":false")
+    let forged = raw.replace("\"gate_verdict\":\"BLOCK\"", "\"gate_verdict\":\"PASS\"").replace("\"composite_score\":300", "\"composite_score\":0")
+    let bad_sarif = match matrix_verify_bytes(std.bytes.of_str(forged).view_of(), std.bytes.of_str("{\"require_all\":true}").view_of(), "sarif") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert bad_sarif.contains("\"MV-MATRIX-TAMPERED\"") && bad_sarif.contains("\"MV-POLICY-VIOLATION\"") && bad_sarif.contains("\"verified\":false")
+    let bad_svg = match matrix_verify_bytes(std.bytes.of_str(forged).view_of(), std.bytes.of_str("{}").view_of(), "svg") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert bad_svg.contains("data-verified=\"false\"") && bad_svg.contains("data-tampered=\"true\"") && bad_svg.contains("MCP&lt;script&gt;") && !bad_svg.contains("<script")
+    let bad_ju = match matrix_verify_bytes(std.bytes.of_str(forged).view_of(), std.bytes.of_str("{\"require_all\":true}").view_of(), "junit") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert bad_ju.contains("<testsuites name=\"blood-hunt-matrix-verify\"") && bad_ju.contains("type=\"matrix_tampered\"") && bad_ju.contains("type=\"policy_violation\"")
+}
+
+test "v2.9.0 matrix-verify rejects any forged composite_score or gate_verdict" (seed: u64, mut random: std.Tape) {
+    let sc = 50u64 + random.pick(451u64)
+    let nm = dm_normalize_verdict("", 1u64, 0u64, 0u64, sc)
+    let ent = DomainDiffEntry {
+        domain: "evtx-dfir", label: "EVTX DFIR", tool: "blood-evtx", schema: "t", source_file: "e", base_ref: "1", head_ref: "2",
+        sha256: "e1", present: true, claimed_verdict: nm.0.clone(), verdict: nm.0.clone(), verdict_overridden: false,
+        gate_state: nm.1, regression_score: sc, introduced_count: 1u64, fixed_count: 0u64, persisted_count: 0u64,
+        extra_metric: "", highlights: []
+    }
+    let m = build_diff_matrix([ent], [], false)
+    let good = emit_diff_matrix_json(m)
+    let ok_res = matrix_verify_bytes(std.bytes.of_str(good).view_of(), std.bytes.of_str("{}").view_of(), "json")
+    assert match ok_res { .Ok(s) => s.contains("\"verified\":true"), .Err(_) => false }
+    let bad_sc = sc - 1u64
+    let forged = good.replace("\"composite_score\":${sc}", "\"composite_score\":${bad_sc}")
+    let bad_res = matrix_verify_bytes(std.bytes.of_str(forged).view_of(), std.bytes.of_str("{}").view_of(), "json")
+    assert match bad_res { .Ok(s) => s.contains("\"verified\":false") && s.contains("\"tampered\":true"), .Err(_) => false }
+}
