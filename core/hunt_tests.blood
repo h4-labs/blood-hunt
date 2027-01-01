@@ -1065,3 +1065,25 @@ test "v2.10.0 HUNT-CORR-037 correlates MCP 2026-07-28 cacheScope/downgrade acros
     ingest_artifact_json(solo.view_of(), "solo.json", mut fs2, mut ws2)
     assert !has_corr(correlate_findings(fs2, ws2), "HUNT-CORR-037")
 }
+
+test "v2.11.0 real bundletrace schema_version JSON and multi-line OCSF JSONL ingest" {
+    // Real bundletrace ScanReport shape: schema_version + tool.name + findings[].file (no "schema" field)
+    let bt_real = std.bytes.of_str("{\"schema_version\":\"1.0.0\",\"tool\":{\"name\":\"bundletrace\",\"version\":\"0.19.0\"},\"target\":\"./mcp-bundle\",\"findings\":[{\"rule_id\":\"BT-MCP-CACHE-001\",\"severity\":\"high\",\"file\":\"server.js\",\"message\":\"cacheScope=public near process.env\"}]}")
+    // Multi-line CRLF OCSF 1.3 JSONL with blank line: line 1 request downgrade, line 2 response cache leak
+    let tap_jsonl = std.bytes.of_str("{\"class_uid\":2004,\"mcp\":{\"tool_name\":\"discover\"},\"violations\":[{\"rule_id\":\"MCP-2026-PROTO-001\",\"severity\":\"CRITICAL\",\"detail\":\"header/_meta mismatch\"}]}\r\n\r\n{\"class_uid\":2004,\"mcp\":{\"tool_name\":\"discover\"},\"violations\":[{\"rule_id\":\"MCP-2026-CACHE-001\",\"severity\":\"CRITICAL\",\"detail\":\"cacheScope=public with secret\"}]}\r\n")
+    let fs: Vec<HuntFinding> = []
+    let ws: Vec<str> = []
+    ingest_artifact_json(bt_real.view_of(), "bt.json", mut fs, mut ws)
+    ingest_artifact_json(tap_jsonl.view_of(), "wire.ocsf.jsonl", mut fs, mut ws)
+    assert ws.len() == 0u64
+    assert fs.len() == 3u64
+    assert fs[0].tool == "bundletrace" && fs[0].artifact == "server.js"
+    assert fs[1].rule_id == "MCP-2026-PROTO-001" && fs[2].rule_id == "MCP-2026-CACHE-001"
+    assert has_corr(correlate_findings(fs, ws), "HUNT-CORR-037")
+
+    // Extensionless multi-line OCSF stream is also detected safely via line 1 containing "class_uid"
+    let fs_ext: Vec<HuntFinding> = []
+    let ws_ext: Vec<str> = []
+    ingest_artifact_json(tap_jsonl.view_of(), "wire.log", mut fs_ext, mut ws_ext)
+    assert ws_ext.len() == 0u64 && fs_ext.len() == 2u64
+}
