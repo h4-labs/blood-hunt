@@ -253,8 +253,8 @@ assert.ok(mdJunit.startsWith('<?xml version="1.0"') && mdJunit.includes('type="n
 console.log("PASS [9/10]: bhunt_matrix_diff release-over-release trajectory JSON/SVG/SARIF/JUnit/anti-forgery verified in 0-import wasm32");
 
 async function runMatrixVerify(mxJson, polJson, fmt) {
-  const { instance } = await WebAssembly.instantiate(mod, {});
-  const w = instance.exports;
+  const inst = await WebAssembly.instantiate(mod, {});
+  const w = inst.exports;
   if (typeof w.__wasm_call_ctors === "function") w.__wasm_call_ctors();
   const enc = new TextEncoder(), dec = new TextDecoder();
   const mU = enc.encode(mxJson), pU = enc.encode(polJson), fU = enc.encode(fmt);
@@ -282,7 +282,7 @@ assert.equal(mvOk.schema, "blood-hunt-matrix-receipt/v1");
 assert.equal(mvOk.verified, true);
 assert.equal(mvOk.tampered, false);
 assert.match(mvOk.receipt_sha256, /^[0-9a-f]{64}$/);
-const mvBad = JSON.parse(await runMatrixVerify(JSON.stringify({ ...JSON.parse(JSON.stringify(dmObj)), gate_verdict: "PASS" }), JSON.stringify({ require_all: true }), "sarif"));
+const mvBad = JSON.parse(await runMatrixVerify(JSON.stringify({ ...JSON.parse(JSON.stringify(dmObj)), gate_verdict: "PASS" }), JSON.stringify({ expect_gate: "PASS", max_score: 0 }), "sarif"));
 assert.equal(mvBad.version, "2.1.0");
 assert.equal(mvBad.runs[0].properties.verified, false);
 assert.ok(mvBad.runs[0].results.some((r) => r.ruleId === "MV-MATRIX-TAMPERED"));
