@@ -813,15 +813,109 @@ pub fn emit_graph_diff_svg(d: GraphDiff) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
+fn gd_stage_technique(stage_idx: i64) -> str {
+    match stage_idx {
+        0i64 => "T1195"
+        1i64 => "T1059"
+        2i64 => "T1053"
+        3i64 => "T1068"
+        4i64 => "T1027"
+        5i64 => "T1003"
+        6i64 => "T1046"
+        7i64 => "T1021"
+        8i64 => "T1119"
+        9i64 => "T1071"
+        10i64 => "T1048"
+        _ => "T1486"
+    }
+}
+
+fn gd_state_score(s: DiffState) -> u64 {
+    match s {
+        .Added => 100u64
+        .Persisted => 60u64
+        .Removed => 20u64
+    }
+}
+
+fn gd_map_get_str(m: std.SecureMap<str, str>, k: str) -> Option<str> {
+    try { .Some(m.get(k)?) } catch { std.NotFound { .. } => .None }
+}
+
+/// Emits a MITRE ATT&CK Navigator layer v4.5 highlighting introduced (#f85149),
+/// persisted (#d29922), and remediated (#3fb950) stages across two attack graphs.
+pub fn emit_graph_diff_navigator_json(d: GraphDiff) -> str {
+    let order: Vec<str> = []
+    let score_map: std.SecureMap<str, u64> = std.SecureMap.with_key(derive_sip_key("blood-hunt-gd-nav-s"))
+    let tactic_map: std.SecureMap<str, str> = std.SecureMap.with_key(derive_sip_key("blood-hunt-gd-nav-t"))
+    let note_map: std.SecureMap<str, str> = std.SecureMap.with_key(derive_sip_key("blood-hunt-gd-nav-n"))
+
+    for nd in d.nodes {
+        if nd.kind != "stage" { continue }
+        let idx = if nd.stage_idx >= 0i64 && nd.stage_idx < 12i64 { nd.stage_idx } else { 1i64 }
+        let tid = gd_stage_technique(idx)
+        let sc = gd_state_score(nd.state)
+        let slug = tactic_slug(idx.to_u8())
+        let note = match nd.state {
+            .Added => "Introduced in current graph (${nd.label})"
+            .Persisted => "Persisted across baseline and current (${nd.label})"
+            .Removed => "Remediated since baseline (${nd.label})"
+        }
+        let prev_opt: Option<u64> = try { .Some(score_map.get(tid.clone())?) } catch { std.NotFound { .. } => .None }
+        match prev_opt {
+            .Some(prev) => {
+                if sc > prev {
+                    let _ = score_map.insert(tid.clone(), sc)
+                    let _ = tactic_map.insert(tid.clone(), slug)
+                    let _ = note_map.insert(tid, note)
+                }
+            }
+            .None => {
+                order.push(tid.clone())
+                let _ = score_map.insert(tid.clone(), sc)
+                let _ = tactic_map.insert(tid.clone(), slug)
+                let _ = note_map.insert(tid, note)
+            }
+        }
+    }
+
+    let sorted = sort_strs_canonical(order.view_of())
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    out.push_str("{\"name\":\"blood-hunt v${VERSION} diff (${d.verdict})\",\"versions\":{\"attack\":\"16\",\"navigator\":\"5.1.0\",\"layer\":\"4.5\"},\"domain\":\"enterprise-attack\",\"description\":")
+    push_json_str(mut out, "Temporal attack-graph diff layer: verdict=${d.verdict}, kill_chain=${d.path_status}, regression_score=${d.regression_score}/1000.")
+    out.push_str(",\"gradient\":{\"colors\":[\"#3fb950\",\"#d29922\",\"#f85149\"],\"minValue\":0,\"maxValue\":100},\"techniques\":[")
+    for i in 0u64..sorted.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let tid = sorted[i]
+        let sc = try { score_map.get(tid.clone())? } catch { std.NotFound { .. } => 0u64 }
+        let slug = match gd_map_get_str(tactic_map, tid.clone()) { .Some(s) => s, .None => "execution" }
+        let note = match gd_map_get_str(note_map, tid.clone()) { .Some(s) => s, .None => tid.clone() }
+        let col = if sc >= 100u64 { "#f85149" } else if sc >= 60u64 { "#d29922" } else { "#3fb950" }
+        out.push_str("{\"techniqueID\":")
+        push_json_str(mut out, tid)
+        out.push_str(",\"tactic\":")
+        push_json_str(mut out, slug)
+        out.push_str(",\"score\":${sc},\"color\":")
+        push_json_str(mut out, col)
+        out.push_str(",\"comment\":")
+        push_json_str(mut out, note)
+        out.push_str(",\"enabled\":true,\"showSubtechniques\":false}")
+    }
+    out.push_str("]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
 pub fn render_graph_diff(d: GraphDiff, fmt: str) -> Result<str, GraphDiffError> {
     match std.text.ascii_lower_str(fmt.trim().clone()) {
         "json" => .Ok(emit_graph_diff_json(d))
         "svg" => .Ok(emit_graph_diff_svg(d))
         "md" => .Ok(emit_graph_diff_md(d))
         "markdown" => .Ok(emit_graph_diff_md(d))
+        "navigator" => .Ok(emit_graph_diff_navigator_json(d))
+        "nav" => .Ok(emit_graph_diff_navigator_json(d))
         "summary" => .Ok(emit_graph_diff_summary(d))
         "text" => .Ok(emit_graph_diff_summary(d))
-        _ => .Err(gd_err(.Schema, "unsupported diff format '$fmt' (expected summary|json|md|svg)"))
+        _ => .Err(gd_err(.Schema, "unsupported diff format '$fmt' (expected summary|json|md|svg|navigator)"))
     }
 }
 

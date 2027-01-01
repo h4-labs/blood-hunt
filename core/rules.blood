@@ -212,6 +212,20 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             description: "Links FFI capability-forwarding or package install-hook droppers (`BSBOM-FFI-007`, `BYARA-055`) with RWX binaries, eBPF/reflective loaders (`BYARA-RWX-001`, `BYARA-054`, `BYARA-056`), or anomalous TLS channels (`PCAP-SEC-032/033`)."
             remediation: "Disable untrusted install scripts, audit transitive FFI capability grants, enforce W^X protections, and inspect outbound non-web TLS ALPN traffic."
         },
+        CorrRuleDoc {
+            id: "HUNT-CORR-031", title: "Introduced Binary Taint Regression + Supply-Chain Capability/FFI Drift"
+            severity: .Critical
+            tags: ["kill-chain", "binary", "taint-diff", "supply-chain", "regression", "attack.initial-access", "attack.t1195.002", "cwe-78"]
+            description: "Links a newly introduced inter-procedural taint regression from `bloodray taint-diff` (`bloodray-taint-diff/v1`) with widened capabilities, new FFI exposure, new unaudited crypto/TLS, or new binary imports from `blood-sbom diff`."
+            remediation: "Block release promotion until the introduced binary taint path is remediated or justified and any widened dependency capability/FFI grant is reverted."
+        },
+        CorrRuleDoc {
+            id: "HUNT-CORR-032", title: "Introduced Binary Taint Regression + Runtime Execution / C2 Alert"
+            severity: .Critical
+            tags: ["kill-chain", "binary", "taint-diff", "regression", "attack.execution", "attack.command-and-control", "attack.t1059", "cwe-78"]
+            description: "Links a newly introduced inter-procedural taint regression from `bloodray taint-diff` (`bloodray-taint-diff/v1`) with active execution, persistence, or C2 telemetry in `blood-evtx`, `blood-pcap`, or `agenttap`."
+            remediation: "Treat as an active regression exploit candidate: roll back the updated binary, isolate affected hosts, and verify remediation with a follow-up `taint-diff`."
+        },
     ]
 }
 

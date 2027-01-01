@@ -397,6 +397,72 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
         return
     }
 
+    // 1c. bloodray-taint-diff/v1 (differential binary taint regression/remediation proof)
+    if schema == "bloodray-taint-diff/v1" {
+        let pth = pick_nonempty(j_str(root, "path_b"), pick_nonempty(j_str(root, "path_a"), source_name))
+        let ent = normalize_entity(pth)
+        match j_opt(root, "flows") {
+            .Some(fc) => {
+                let fcur = fc
+                loop (fi: u64 = 0u64) {
+                    if fi >= MAX_FINDINGS || out.len() >= MAX_FINDINGS { break }
+                    let f = match j_next_elem(mut fcur) { .Some(x) => x, .None => break }
+                    let st = std.text.ascii_lower_str(j_str(f, "state"))
+                    let rid = pick_nonempty(j_str(f, "rule_id"), "TAINT-DIFF")
+                    let cwe = j_str(f, "cwe")
+                    let sink = j_str(f, "sink")
+                    let src = j_str(f, "source")
+                    let fn_after = j_str(f, "func_after")
+                    let fn_before = j_str(f, "func_before")
+                    if st == "fixed" {
+                        out.push(HuntFinding {
+                            tool: "bloodray"
+                            source_file: source_name.clone()
+                            rule_id: "BRAY-TDIFF-FIXED"
+                            severity: .Info
+                            artifact: pth.clone()
+                            entity: ent.clone()
+                            timestamp: ""
+                            message: "remediated taint flow ($rid $fn_before): $src -> $sink"
+                            tags: ["binary", "taint-diff", "remediated"]
+                        })
+                    } else if st == "introduced" {
+                        let tgs: Vec<str> = ["binary", "taint", "taint-diff", "regression", "dataflow"]
+                        if cwe.len() > 0u64 { tgs.push(std.text.ascii_lower_str(cwe)) }
+                        out.push(HuntFinding {
+                            tool: "bloodray"
+                            source_file: source_name.clone()
+                            rule_id: rid
+                            severity: parse_severity(j_str(f, "severity"))
+                            artifact: pth.clone()
+                            entity: ent.clone()
+                            timestamp: ""
+                            message: "introduced taint flow ($fn_after): $src -> $sink"
+                            tags: tgs
+                        })
+                    } else {
+                        let tgs: Vec<str> = ["binary", "taint", "taint-diff", "persisted", "dataflow"]
+                        if cwe.len() > 0u64 { tgs.push(std.text.ascii_lower_str(cwe)) }
+                        out.push(HuntFinding {
+                            tool: "bloodray"
+                            source_file: source_name.clone()
+                            rule_id: rid
+                            severity: parse_severity(j_str(f, "severity"))
+                            artifact: pth.clone()
+                            entity: ent.clone()
+                            timestamp: ""
+                            message: "persisted taint flow ($fn_after): $src -> $sink"
+                            tags: tgs
+                        })
+                    }
+                    continue(fi + 1u64)
+                }
+            }
+            .None => {}
+        }
+        return
+    }
+
     // 2. blood-sbom-snapshot/v1
     if schema == "blood-sbom-snapshot/v1" {
         let art = j_str(root, "root_name")
@@ -433,6 +499,28 @@ pub fn ingest_artifact_json(raw: [u8], source_name: str, mut out: Vec<HuntFindin
                 }
             }
             .None => {}
+        }
+        return
+    }
+
+    // 2b. blood-sbom diff JSON (diff --format json)
+    if j_opt(root, "widened_caps").is_some() && j_opt(root, "new_ffi").is_some() && j_opt(root, "net_new_caps_count").is_some() {
+        let head_v = pick_nonempty(j_str(root, "head"), pick_nonempty(j_str(root, "base"), source_name))
+        let ent = normalize_entity(head_v)
+        for x in j_str_array(root, "widened_caps") {
+            out.push(HuntFinding { tool: "blood-sbom", source_file: source_name.clone(), rule_id: "BSBOM-DIFF-CAP", severity: .High, artifact: head_v.clone(), entity: ent.clone(), timestamp: "", message: "widened capability: $x", tags: ["supply-chain", "diff", "cap-creep"] })
+        }
+        for x in j_str_array(root, "new_ffi") {
+            out.push(HuntFinding { tool: "blood-sbom", source_file: source_name.clone(), rule_id: "BSBOM-DIFF-FFI", severity: .High, artifact: head_v.clone(), entity: ent.clone(), timestamp: "", message: "new FFI exposure: $x", tags: ["supply-chain", "diff", "ffi"] })
+        }
+        for x in j_str_array(root, "new_unaudited") {
+            out.push(HuntFinding { tool: "blood-sbom", source_file: source_name.clone(), rule_id: "BSBOM-DIFF-CRYPTO", severity: .High, artifact: head_v.clone(), entity: ent.clone(), timestamp: "", message: "new unaudited crypto/TLS: $x", tags: ["supply-chain", "diff", "crypto"] })
+        }
+        for x in j_str_array(root, "new_high_findings") {
+            out.push(HuntFinding { tool: "blood-sbom", source_file: source_name.clone(), rule_id: "BSBOM-DIFF-FINDING", severity: .High, artifact: head_v.clone(), entity: ent.clone(), timestamp: "", message: "new high finding: $x", tags: ["supply-chain", "diff", "regression"] })
+        }
+        for x in j_str_array(root, "new_binary_imports") {
+            out.push(HuntFinding { tool: "blood-sbom", source_file: source_name.clone(), rule_id: "BSBOM-DIFF-BINIMP", severity: .Medium, artifact: head_v.clone(), entity: ent.clone(), timestamp: "", message: "new binary import: $x", tags: ["supply-chain", "binary", "diff"] })
         }
         return
     }

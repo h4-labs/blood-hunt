@@ -11,7 +11,7 @@ fn usage() needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("")
     std.sys.Stdio.eprintln("Usage:")
     std.sys.Stdio.eprintln("  blood-hunt correlate <FILE1> [FILE2 ...] [--scope global|entity] [--exclude-tool TOOL] [--exclude-rule RULE_ID] [--baseline PREV_JSON] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json|sarif|md|mermaid|csv|html|custody|navigator|tactics|attack-graph|attack-graph-svg|junit]")
-    std.sys.Stdio.eprintln("  blood-hunt diff <BASELINE_JSON> <CURRENT_JSON> [--format summary|json|md|svg] [--fail-on-regression]")
+    std.sys.Stdio.eprintln("  blood-hunt diff <BASELINE_JSON> <CURRENT_JSON> [--format summary|json|md|svg|navigator] [--fail-on-regression]")
     std.sys.Stdio.eprintln("  blood-hunt rules [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt tags [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt explain <RULE_ID>")
