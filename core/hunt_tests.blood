@@ -1134,3 +1134,40 @@ test "v2.12.0 rule tag parity, HUNT-CORR-038, and source-bound matrix attestatio
     let m15_mut = check_source_bound_matrix_model(false)
     assert !m15_ok.violated && m15_mut.violated
 }
+
+test "v2.13.0 in-toto Statement v1 attestations and subject digest hygiene" {
+    let raw_src = "{\"schema\":\"blood-evtx-diff/v1\",\"base\":\"a.evtx\",\"head\":\"b.evtx\",\"verdict\":\"clear\",\"regression_score\":0,\"introduced_count\":0,\"fixed_count\":0,\"persisted_count\":0,\"items\":[]}"
+    let src_bs = std.bytes.of_str(raw_src)
+    let src_e = match dm_parse_entry(src_bs.view_of(), "evtx-diff.json") { .Ok(e) => e, .Err(_) => { assert false; return } }
+    assert is_valid_sha256_hex(src_e.sha256)
+    assert !is_valid_sha256_hex("deadbeef")
+
+    let mx = build_diff_matrix([src_e.clone()], [], false)
+    let dm_stmt = match render_diff_matrix(mx, "intoto") { .Ok(s) => s, .Err(_) => { assert false; return } }
+    assert dm_stmt.contains("\"_type\":\"https://in-toto.io/Statement/v1\"")
+    assert dm_stmt.contains("\"predicateType\":\"https://h4-labs.github.io/blood-hunt/predicates/diff-matrix/v1\"")
+    assert dm_stmt.contains("\"name\":\"blood-hunt-diff-matrix/v1\"")
+    assert dm_stmt.contains("\"name\":\"endpoint-evtx:blood-evtx\"")
+    assert dm_stmt.contains(src_e.sha256)
+    assert dm_stmt.contains("\"gateVerdict\":\"PASS\"")
+
+    let mx_j = emit_diff_matrix_json(mx)
+    let mv_ok = match matrix_verify_with_sources_bytes(std.bytes.of_str(mx_j).view_of(), src_bs.view_of(), std.bytes.of_str("{\"require_sources\":true}").view_of(), "intoto") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert mv_ok.contains("\"_type\":\"https://in-toto.io/Statement/v1\"")
+    assert mv_ok.contains("\"predicateType\":\"https://h4-labs.github.io/blood-hunt/predicates/matrix-receipt/v1\"")
+    assert mv_ok.contains("\"verified\":true") && mv_ok.contains("\"sourceBound\":true") && mv_ok.contains("\"sourcesMatched\":1")
+
+    let raw_reg = "{\"schema\":\"blood-evtx-diff/v1\",\"base\":\"a.evtx\",\"head\":\"b.evtx\",\"verdict\":\"regressed\",\"regression_score\":250,\"introduced_count\":1,\"fixed_count\":0,\"persisted_count\":0,\"items\":[]}"
+    let mv_lie = match matrix_verify_with_sources_bytes(std.bytes.of_str(mx_j).view_of(), std.bytes.of_str(raw_reg).view_of(), std.bytes.of_str("{\"require_sources\":true}").view_of(), "intoto") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert mv_lie.contains("\"verified\":false") && mv_lie.contains("\"tampered\":true")
+
+    let m16_ok = check_intoto_statement_model(true)
+    let m16_mut = check_intoto_statement_model(false)
+    assert !m16_ok.violated && m16_mut.violated
+}

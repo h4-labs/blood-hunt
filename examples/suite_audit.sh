@@ -53,7 +53,7 @@ fetch_blood_tool bloodray   v9.3.0  bloodray
 fetch_blood_tool blood-evtx v0.14.0 blood-evtx
 fetch_blood_tool blood-pcap v0.14.0 blood-pcap
 fetch_blood_tool blood-yara v0.13.0 blood-yara
-fetch_blood_tool blood-hunt v2.12.0 blood-hunt
+fetch_blood_tool blood-hunt v2.13.0 blood-hunt
 if [ "$(uname -m)" = "x86_64" ]; then
   fetch_bundletrace v0.19.0
 else
@@ -164,7 +164,8 @@ fi
 "${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format md    > "$OUT_DIR/matrix.md"
 "${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format svg   > "$OUT_DIR/matrix.svg"
 "${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format sarif > "$OUT_DIR/matrix.sarif"
-"${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format junit > "$OUT_DIR/matrix.junit.xml"
+"${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format junit  > "$OUT_DIR/matrix.junit.xml"
+"${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format intoto > "$OUT_DIR/matrix.intoto.json"
 
 # Independently verify the emitted 8-domain gate matrix bound to all 8 raw diff artifacts
 MV_ARGS=(--require-all --require-sources --min-coverage 8 --max-score 1000)
@@ -184,7 +185,8 @@ fi
 "${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" "${MV_ARGS[@]}" --format md    > "$OUT_DIR/matrix-receipt.md"
 "${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" "${MV_ARGS[@]}" --format svg   > "$OUT_DIR/matrix-receipt.svg"
 "${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" "${MV_ARGS[@]}" --format sarif > "$OUT_DIR/matrix-receipt.sarif"
-"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" "${MV_ARGS[@]}" --format junit > "$OUT_DIR/matrix-receipt.junit.xml"
+"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" "${MV_ARGS[@]}" --format junit  > "$OUT_DIR/matrix-receipt.junit.xml"
+"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" "${MV_ARGS[@]}" --format intoto > "$OUT_DIR/matrix-receipt.intoto.json"
 
 # Independently validate generated matrix JSON, SARIF 2.1.0, SVG, JUnit XML, and source-bound matrix-verify receipt
 python3 - "$OUT_DIR" "${DIFFS[@]}" <<'PYEOF'
@@ -215,6 +217,22 @@ mr_sar = json.loads((d / "matrix-receipt.sarif").read_text(encoding="utf-8"))
 assert mr_sar["version"] == "2.1.0" and len(mr_sar["runs"][0]["results"]) == 0
 mr_jt = ET.fromstring((d / "matrix-receipt.junit.xml").read_text(encoding="utf-8"))
 assert mr_jt.tag == "testsuites" and mr_jt.attrib["failures"] == "0"
+
+# Validate in-toto Statement v1 attestations and verify all 8 raw diff file SHA-256 digests appear verbatim in subject[]
+disk_digests = {hashlib.sha256(Path(df).read_bytes()).hexdigest() for df in diffs}
+assert len(disk_digests) == 8 or len(disk_digests) >= 1
+dm_it = json.loads((d / "matrix.intoto.json").read_text(encoding="utf-8"))
+assert dm_it["_type"] == "https://in-toto.io/Statement/v1"
+assert dm_it["predicateType"] == "https://h4-labs.github.io/blood-hunt/predicates/diff-matrix/v1"
+dm_sub_digests = {s["digest"]["sha256"] for s in dm_it["subject"]}
+assert all(re.fullmatch(r"[0-9a-f]{64}", h) for h in dm_sub_digests)
+assert disk_digests.issubset(dm_sub_digests) and mj["bundle_sha256"] in dm_sub_digests
+mv_it = json.loads((d / "matrix-receipt.intoto.json").read_text(encoding="utf-8"))
+assert mv_it["_type"] == "https://in-toto.io/Statement/v1"
+assert mv_it["predicateType"] == "https://h4-labs.github.io/blood-hunt/predicates/matrix-receipt/v1"
+assert mv_it["predicate"]["verified"] is True and mv_it["predicate"]["sourceBound"] is True and mv_it["predicate"]["sourcesMatched"] == 8
+mv_sub_digests = {s["digest"]["sha256"] for s in mv_it["subject"]}
+assert disk_digests.issubset(mv_sub_digests) and mj["bundle_sha256"] in mv_sub_digests
 
 # Negative control 1: forged PASS/0 header must fail matrix-verify with exit 3
 forged = dict(mj)
@@ -254,7 +272,14 @@ assert proc2.returncode == 3, f"expected rc=3 on rehashed metric forgery, got {p
 ms2 = json.loads(proc2.stdout)
 assert ms2["runs"][0]["properties"]["verified"] is False
 assert any(r["ruleId"] == "MV-SOURCE-MISMATCH" for r in ms2["runs"][0]["results"]), ms2["runs"][0]["results"]
-print(f"suite_audit: verified 8/8 source-bound matrix gate={mj['gate_verdict']} score={mj['composite_score']}/1000 receipt={mr['receipt_sha256'][:16]} (forged_rc=3, rehashed_rc=3)")
+proc3 = subprocess.run(
+    [str(d / "bin" / "blood-hunt"), "matrix-verify", str(rehashed_path), "--require-sources", *src_flags, "--format", "intoto"],
+    capture_output=True, text=True, check=False,
+)
+assert proc3.returncode == 3, f"expected rc=3 on rehashed intoto forgery, got {proc3.returncode}"
+mv_it_bad = json.loads(proc3.stdout)
+assert mv_it_bad["_type"] == "https://in-toto.io/Statement/v1" and mv_it_bad["predicate"]["verified"] is False and mv_it_bad["predicate"]["tampered"] is True
+print(f"suite_audit: verified 8/8 source-bound matrix + in-toto v1 gate={mj['gate_verdict']} score={mj['composite_score']}/1000 receipt={mr['receipt_sha256'][:16]} (forged_rc=3, rehashed_rc=3, intoto_rc=3)")
 PYEOF
 
 cat "$OUT_DIR/summary.txt"

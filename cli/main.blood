@@ -12,9 +12,9 @@ fn usage() needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("Usage:")
     std.sys.Stdio.eprintln("  blood-hunt correlate <FILE1> [FILE2 ...] [--scope global|entity] [--exclude-tool TOOL] [--exclude-rule RULE_ID] [--baseline PREV_JSON] [--tag TAG] [--min-severity LVL] [--fail-on LVL] [--format summary|json|sarif|md|mermaid|csv|html|custody|navigator|tactics|attack-graph|attack-graph-svg|junit]")
     std.sys.Stdio.eprintln("  blood-hunt diff <BASELINE_JSON> <CURRENT_JSON> [--format summary|json|md|svg|navigator] [--fail-on-regression]")
-    std.sys.Stdio.eprintln("  blood-hunt diff-matrix <DIFF1> [DIFF2 ...] [--format summary|json|md|svg|sarif|junit] [--require-all] [--fail-on-regression]")
+    std.sys.Stdio.eprintln("  blood-hunt diff-matrix <DIFF1> [DIFF2 ...] [--format summary|json|md|svg|sarif|junit|intoto] [--require-all] [--fail-on-regression]")
     std.sys.Stdio.eprintln("  blood-hunt matrix-diff <BASE_MATRIX.json> <HEAD_MATRIX.json> [--format summary|json|md|svg|sarif|junit] [--fail-on-regression]")
-    std.sys.Stdio.eprintln("  blood-hunt matrix-verify <MATRIX.json> [--format summary|json|md|svg|sarif|junit] [--require-all] [--min-coverage N] [--max-score N] [--expect-gate PASS|WARN|BLOCK] [--source DIFF.json ...] [--require-sources]")
+    std.sys.Stdio.eprintln("  blood-hunt matrix-verify <MATRIX.json> [--format summary|json|md|svg|sarif|junit|intoto] [--require-all] [--min-coverage N] [--max-score N] [--expect-gate PASS|WARN|BLOCK] [--source DIFF.json ...] [--require-sources]")
     std.sys.Stdio.eprintln("  blood-hunt rules [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt tags [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt explain <RULE_ID>")
@@ -83,7 +83,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let m14 = check_matrix_verify_model(false)
         let r15 = check_source_bound_matrix_model(true)
         let m15 = check_source_bound_matrix_model(false)
-        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated && !r4.violated && m4.violated && !r5.violated && m5.violated && !r6.violated && m6.violated && !r7.violated && m7.violated && !r8.violated && m8.violated && !r9.violated && m9.violated && !r10.violated && m10.violated && !r11.violated && m11.violated && !r12.violated && m12.violated && !r13.violated && m13.violated && !r14.violated && m14.violated && !r15.violated && m15.violated
+        let r16 = check_intoto_statement_model(true)
+        let m16 = check_intoto_statement_model(false)
+        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated && !r4.violated && m4.violated && !r5.violated && m5.violated && !r6.violated && m6.violated && !r7.violated && m7.violated && !r8.violated && m8.violated && !r9.violated && m9.violated && !r10.violated && m10.violated && !r11.violated && m11.violated && !r12.violated && m12.violated && !r13.violated && m13.violated && !r14.violated && m14.violated && !r15.violated && m15.violated && !r16.violated && m16.violated
         let _ = try { write_stdout_str("risk_score_bounds: ok=${!r1.violated} states=${r1.states_checked} mutant_caught=${m1.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("corr_dedup: ok=${!r2.violated} states=${r2.states_checked} mutant_caught=${m2.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("ingest_size_cap: ok=${!r3.violated} states=${r3.states_checked} mutant_caught=${m3.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
@@ -99,6 +101,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let _ = try { write_stdout_str("matrix_diff_trajectory: ok=${!r13.violated} states=${r13.states_checked} mutant_caught=${m13.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("matrix_verify_integrity: ok=${!r14.violated} states=${r14.states_checked} mutant_caught=${m14.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("source_bound_matrix: ok=${!r15.violated} states=${r15.states_checked} mutant_caught=${m15.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        let _ = try { write_stdout_str("intoto_statement_v1: ok=${!r16.violated} states=${r16.states_checked} mutant_caught=${m16.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         return if ok { 0u8 } else { 1u8 }
     }
     if cmd == "rules" {

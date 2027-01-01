@@ -442,17 +442,70 @@ pub fn emit_matrix_receipt_junit(r: MatrixReceipt) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
+pub fn emit_matrix_receipt_intoto_checked(r: MatrixReceipt, mode: IntotoDigestMode) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[")
+    let first = push_intoto_subject(mut out, true, "blood-hunt-diff-matrix/v1", r.bundle_sha256, mode)
+    for d in r.domains {
+        if d.present {
+            first = push_intoto_subject(mut out, first, "${d.domain}:${d.tool}", d.sha256, mode)
+        }
+    }
+    out.push_str("],\"predicateType\":\"https://h4-labs.github.io/blood-hunt/predicates/matrix-receipt/v1\",\"predicate\":{\"verifier\":{\"name\":\"blood-hunt\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"coreCaps\":[]},\"snapshotVersion\":")
+    push_json_str(mut out, r.snapshot_version)
+    out.push_str(",\"verified\":${r.verified},\"tampered\":${r.tampered},\"sourceBound\":${r.source_bound},\"sourcesChecked\":${r.sources_checked},\"sourcesMatched\":${r.sources_matched},\"claimedGate\":")
+    push_json_str(mut out, r.claimed_gate)
+    out.push_str(",\"recomputedGate\":")
+    push_json_str(mut out, r.recomputed_gate)
+    out.push_str(",\"compositeScore\":${r.composite_score},\"domainsReported\":${r.domains_reported},\"domainsMissing\":${r.domains_missing},\"bundleSha256\":")
+    push_json_str(mut out, r.bundle_sha256)
+    out.push_str(",\"receiptSha256\":")
+    push_json_str(mut out, r.receipt_sha256)
+    out.push_str(",\"policy\":{\"requireAll\":${r.policy.require_all},\"minCoverage\":${r.policy.min_coverage},\"maxScore\":${r.policy.max_score},\"requireSources\":${r.policy.require_sources},\"expectGate\":")
+    push_json_str(mut out, r.policy.expect_gate)
+    out.push_str("},\"tamperReasons\":[")
+    for i in 0u64..r.tamper_reasons.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        push_json_str(mut out, r.tamper_reasons[i])
+    }
+    out.push_str("],\"sourceReasons\":[")
+    for i in 0u64..r.source_reasons.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        push_json_str(mut out, r.source_reasons[i])
+    }
+    out.push_str("],\"policyViolations\":[")
+    for i in 0u64..r.policy_violations.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        push_json_str(mut out, r.policy_violations[i])
+    }
+    out.push_str("],\"domains\":[")
+    for i in 0u64..r.domains.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        push_intoto_domain_obj(mut out, r.domains[i])
+    }
+    out.push_str("]}}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Emits an in-toto Statement v1 envelope (`https://in-toto.io/Statement/v1`) for a matrix integrity receipt.
+pub fn emit_matrix_receipt_intoto(r: MatrixReceipt) -> str {
+    emit_matrix_receipt_intoto_checked(r, .StrictHex64)
+}
+
 pub fn render_matrix_receipt(r: MatrixReceipt, fmt: str) -> Result<str, str> {
     match std.text.ascii_lower_str(fmt.trim().clone()) {
         "json" => .Ok(emit_matrix_receipt_json(r))
         "svg" => .Ok(emit_matrix_receipt_svg(r))
         "sarif" => .Ok(emit_matrix_receipt_sarif(r))
         "junit" => .Ok(emit_matrix_receipt_junit(r))
+        "intoto" => .Ok(emit_matrix_receipt_intoto(r))
         "md" => .Ok(emit_matrix_receipt_md(r))
         "markdown" => .Ok(emit_matrix_receipt_md(r))
         "summary" => .Ok(emit_matrix_receipt_summary(r))
         "text" => .Ok(emit_matrix_receipt_summary(r))
-        _ => .Err("unsupported matrix-verify format '$fmt' (expected summary|json|md|svg|sarif|junit)")
+        _ => .Err("unsupported matrix-verify format '$fmt' (expected summary|json|md|svg|sarif|junit|intoto)")
     }
 }
 
