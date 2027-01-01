@@ -1,8 +1,9 @@
-// Pure-Blood 5-Domain Security Gate Matrix & Release Verdict Engine (deps: [], caps: []).
+// Pure-Blood 6-Domain Security Gate Matrix & Release Verdict Engine (deps: [], caps: []).
 // Aggregates differential proof JSONs from bloodray, blood-sbom, blood-evtx, blood-pcap,
-// blood-yara (plus optional blood-hunt-graph-diff/v1), recomputes tamper-resistant domain
-// verdicts and bounded regression scores (0..1000), hashes canonical per-domain evidence
-// with SHA-256 integrity digests, and renders summary, JSON, Markdown, or zero-script SVG.
+// blood-yara, and bundletrace (plus optional blood-hunt-graph-diff/v1), recomputes
+// tamper-resistant domain verdicts and bounded regression scores (0..1000), hashes canonical
+// per-domain evidence with SHA-256 integrity digests, and renders summary, JSON, Markdown,
+// or zero-script 2x3 executive SVG.
 
 @derive(Eq, Show)
 pub struct DomainDiffEntry {
@@ -121,7 +122,8 @@ fn dm_core_slot(idx: u64) -> (str, str, str) {
         1u64 => ("supply-chain", "Supply Chain", "blood-sbom")
         2u64 => ("endpoint-evtx", "Endpoint EVTX", "blood-evtx")
         3u64 => ("network-pcap", "Network PCAP", "blood-pcap")
-        _ => ("malware-yara", "Malware YARA", "blood-yara")
+        4u64 => ("malware-yara", "Malware YARA", "blood-yara")
+        _ => ("bundle-asar", "Bundle JS/ASAR", "bundletrace")
     }
 }
 
@@ -356,7 +358,124 @@ fn dm_parse_entry(raw: [u8], source_name: str) -> Result<DomainDiffEntry, str> {
         })
     }
 
-    // 6. Optional blood-hunt-graph-diff/v1 summary lane
+    // 6. bundletrace-diff/v1 (packaged JS/ASAR/VSIX/CRX differential proof)
+    if schema == "bundletrace-diff/v1" {
+        let auth_dg: u64 = 0u64
+        let hl: Vec<str> = []
+        match dm_opt(root, "auth_changes") {
+            .Some(ac) => {
+                let cur = ac
+                loop (i: u64 = 0u64) {
+                    if i >= 2048u64 { break }
+                    let el = match j_next_elem(mut cur) { .Some(x) => x, .None => break }
+                    let dg = match dm_opt(el, "scheme_downgrade") {
+                        .Some(bc) => try { bc.as_bool()? } catch { std.json.Bad { .. } => false }
+                        .None => false
+                    }
+                    if dg {
+                        auth_dg += 1u64
+                        if hl.len() < 2u64 {
+                            let pt = dm_str(el, "path_template")
+                            hl.push("+ auth: ${dm_trunc(pt, 48u64)}")
+                        }
+                    }
+                    continue(i + 1u64)
+                }
+            }
+            .None => {}
+        }
+        let ipc_cnt: u64 = 0u64
+        match dm_opt(root, "ipc_regressions") {
+            .Some(ic) => {
+                let cur = ic
+                loop (i: u64 = 0u64) {
+                    if i >= 2048u64 { break }
+                    let el = match j_next_elem(mut cur) { .Some(x) => x, .None => break }
+                    ipc_cnt += 1u64
+                    if hl.len() < 2u64 {
+                        let ch = dm_str(el, "channel")
+                        hl.push("+ ipc: ${dm_trunc(ch, 49u64)}")
+                    }
+                    continue(i + 1u64)
+                }
+            }
+            .None => {}
+        }
+        let wm_cnt: u64 = 0u64
+        match dm_opt(root, "webmcp_changed") {
+            .Some(wc) => {
+                let cur = wc
+                loop (i: u64 = 0u64) {
+                    if i >= 2048u64 { break }
+                    let el = match j_next_elem(mut cur) { .Some(x) => x, .None => break }
+                    wm_cnt += 1u64
+                    if hl.len() < 2u64 {
+                        let nm = dm_str(el, "name")
+                        hl.push("+ webmcp: ${dm_trunc(nm, 46u64)}")
+                    }
+                    continue(i + 1u64)
+                }
+            }
+            .None => {}
+        }
+        let crypto_v = dm_str_vec(root, "crypto_regressions", 64u64)
+        let perms_v = dm_str_vec(root, "permissions_added", 64u64)
+        let new_cnt: u64 = 0u64
+        match dm_opt(root, "findings_new") {
+            .Some(fc) => {
+                let cur = fc
+                loop (i: u64 = 0u64) {
+                    if i >= 2048u64 { break }
+                    let el = match j_next_elem(mut cur) { .Some(x) => x, .None => break }
+                    new_cnt += 1u64
+                    if hl.len() < 2u64 {
+                        let ttl = dm_pick(dm_str(el, "title"), dm_str(el, "rule_id"))
+                        hl.push("+ ${dm_trunc(ttl, 54u64)}")
+                    }
+                    continue(i + 1u64)
+                }
+            }
+            .None => {}
+        }
+        let fix_cnt: u64 = 0u64
+        match dm_opt(root, "findings_resolved") {
+            .Some(rc) => {
+                let cur = rc
+                loop (i: u64 = 0u64) {
+                    if i >= 2048u64 { break }
+                    let el = match j_next_elem(mut cur) { .Some(x) => x, .None => break }
+                    fix_cnt += 1u64
+                    if hl.len() < 3u64 && fix_cnt == 1u64 {
+                        let ttl = dm_pick(dm_str(el, "rule_id"), dm_str(el, "title"))
+                        hl.push("- ${dm_trunc(ttl, 54u64)}")
+                    }
+                    continue(i + 1u64)
+                }
+            }
+            .None => {}
+        }
+        let calc_intro = auth_dg + ipc_cnt + wm_cnt + crypto_v.len() + perms_v.len() + new_cnt
+        let r_intro = dm_u64(root, "introduced_count")
+        let r_fixed = dm_u64(root, "fixed_count")
+        let intro = if r_intro > calc_intro { r_intro } else { calc_intro }
+        let fixed = if r_fixed > fix_cnt { r_fixed } else { fix_cnt }
+        let score = dm_clamp_score(dm_u64(root, "regression_score"))
+        if intro > 0u64 && score == 0u64 {
+            let synth = auth_dg * 250u64 + ipc_cnt * 200u64 + wm_cnt * 180u64 + crypto_v.len() * 150u64 + perms_v.len() * 100u64 + new_cnt * 150u64
+            score = dm_clamp_score(if synth > 0u64 { synth } else { intro * 150u64 })
+        }
+        let norm = dm_normalize_verdict(dm_str(root, "verdict"), intro, fixed, 0u64, score)
+        return .Ok(DomainDiffEntry {
+            domain: "bundle-asar", label: "Bundle JS/ASAR", tool: "bundletrace",
+            schema: schema, source_file: source_name.clone(),
+            base_ref: dm_str(root, "before_target"), head_ref: dm_str(root, "after_target"),
+            sha256: digest, present: true, verdict: norm.0, gate_state: norm.1,
+            regression_score: score, introduced_count: intro, fixed_count: fixed, persisted_count: 0u64,
+            extra_metric: "AUTH+${auth_dg} IPC+${ipc_cnt} MCP+${wm_cnt}", highlights: hl
+        })
+    }
+
+    // 7. Optional blood-hunt-graph-diff/v1 summary lane
     if schema == "blood-hunt-graph-diff/v1" {
         let intro: u64 = 0u64
         let fixed: u64 = 0u64
@@ -406,6 +525,7 @@ fn dm_slot_index(domain: str) -> i64 {
         "endpoint-evtx" => 2i64
         "network-pcap" => 3i64
         "malware-yara" => 4i64
+        "bundle-asar" => 5i64
         _ => -1i64
     }
 }
@@ -442,7 +562,7 @@ fn dm_merge_entry(old: DomainDiffEntry, inc: DomainDiffEntry) -> DomainDiffEntry
 
 pub fn build_diff_matrix(entries: Vec<DomainDiffEntry>, warnings: Vec<str>, require_all: bool) -> DiffMatrixReport {
     let slots: Vec<DomainDiffEntry> = []
-    for i in 0u64..5u64 {
+    for i in 0u64..6u64 {
         let sl = dm_core_slot(i)
         slots.push(dm_empty_entry(sl.0, sl.1, sl.2))
     }
@@ -628,7 +748,7 @@ fn dm_push_entry_json(mut out: std.bytes.Bytes, e: DomainDiffEntry) {
 
 pub fn emit_diff_matrix_summary(m: DiffMatrixReport) -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("blood-hunt diff-matrix v${VERSION} | GATE=${m.gate_verdict} | coverage=${m.domains_reported}/5 (${m.coverage}) | composite=${m.composite_score}/1000 (max=${m.max_score})\n")
+    out.push_str("blood-hunt diff-matrix v${VERSION} | GATE=${m.gate_verdict} | coverage=${m.domains_reported}/6 (${m.coverage}) | composite=${m.composite_score}/1000 (max=${m.max_score})\n")
     out.push_str("Totals: +${m.total_introduced} introduced, -${m.total_fixed} fixed, =${m.total_persisted} persisted | regressed=${m.domains_regressed} improved=${m.domains_improved} clear=${m.domains_clear} missing=${m.domains_missing}\n")
     for d in m.domains {
         let ex = if d.extra_metric.len() > 0u64 { " [${d.extra_metric}]" } else { "" }
@@ -646,7 +766,7 @@ pub fn emit_diff_matrix_summary(m: DiffMatrixReport) -> str {
 
 pub fn emit_diff_matrix_md(m: DiffMatrixReport) -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("## 5-Domain Security Gate Matrix — **`${m.gate_verdict}`** (`${m.domains_reported}/5` domains, composite `${m.composite_score}/1000`)\n\n")
+    out.push_str("## 6-Domain Security Gate Matrix — **`${m.gate_verdict}`** (`${m.domains_reported}/6` domains, composite `${m.composite_score}/1000`)\n\n")
     out.push_str("| Domain | Tool | Verdict | Score | +Intro | -Fixed | =Persisted | Telemetry |\n")
     out.push_str("| --- | --- | --- | ---: | ---: | ---: | ---: | --- |\n")
     for d in m.domains {
@@ -717,22 +837,25 @@ fn dm_push_card(mut out: std.bytes.Bytes, x: u64, y: u64, w: u64, h: u64, d: Dom
     out.push_str("</g>")
 }
 
-/// Renders an executive zero-script XSS-escaped 5-Domain Security Gate Matrix SVG (`caps: []`).
+/// Renders an executive zero-script XSS-escaped 6-Domain Security Gate Matrix SVG (`2x3` grid, `caps: []`).
 pub fn emit_diff_matrix_svg(m: DiffMatrixReport) -> str {
-    let out = std.bytes.Bytes.with_capacity(6144u64)
-    let card_w: u64 = 204u64
-    let card_h: u64 = 176u64
-    let gap: u64 = 12u64
-    let svg_w: u64 = 20u64 + 5u64 * card_w + 4u64 * gap + 20u64
+    let out = std.bytes.Bytes.with_capacity(8192u64)
+    let card_w: u64 = 340u64
+    let card_h: u64 = 166u64
+    let gap: u64 = 14u64
+    let cols_n: u64 = 3u64
+    let rows_n: u64 = 2u64
+    let svg_w: u64 = 20u64 + cols_n * card_w + (cols_n - 1u64) * gap + 20u64
+    let grid_h: u64 = rows_n * card_h + (rows_n - 1u64) * gap
     let extra_h: u64 = if m.extra_domains.len() > 0u64 { 56u64 * m.extra_domains.len() + 10u64 } else { 0u64 }
-    let svg_h: u64 = 96u64 + card_h + extra_h + 44u64
+    let svg_h: u64 = 96u64 + grid_h + extra_h + 44u64
     let gate_fg = if m.gate_verdict == "BLOCK" { "#ff7b72" } else { "#3fb950" }
     let gate_bg = if m.gate_verdict == "BLOCK" { "#2d1215" } else { "#0f2417" }
     let gate_bd = if m.gate_verdict == "BLOCK" { "#f85149" } else { "#238636" }
 
-    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${svg_w} ${svg_h}\" width=\"${svg_w}\" height=\"${svg_h}\" role=\"img\" aria-label=\"5-domain security gate matrix\" data-gate=\"${html_escape(m.gate_verdict)}\" style=\"background:#0d1117;border:1px solid #30363d;border-radius:10px\">")
-    out.push_str("<text x=\"20\" y=\"29\" fill=\"#e6edf3\" font-size=\"15\" font-weight=\"700\" font-family=\"ui-monospace,monospace\">blood-hunt v${VERSION} — 5-Domain Security Gate Matrix</text>")
-    out.push_str("<text x=\"20\" y=\"48\" fill=\"#8b949e\" font-size=\"10.5\" font-family=\"ui-monospace,monospace\">coverage=${m.domains_reported}/5 (${html_escape(m.coverage)}) | regressed=${m.domains_regressed} improved=${m.domains_improved} clear=${m.domains_clear} missing=${m.domains_missing} | +${m.total_introduced} intro -${m.total_fixed} fixed =${m.total_persisted} keep</text>")
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${svg_w} ${svg_h}\" width=\"${svg_w}\" height=\"${svg_h}\" role=\"img\" aria-label=\"6-domain security gate matrix\" data-gate=\"${html_escape(m.gate_verdict)}\" style=\"background:#0d1117;border:1px solid #30363d;border-radius:10px\">")
+    out.push_str("<text x=\"20\" y=\"29\" fill=\"#e6edf3\" font-size=\"15\" font-weight=\"700\" font-family=\"ui-monospace,monospace\">blood-hunt v${VERSION} — 6-Domain Security Gate Matrix</text>")
+    out.push_str("<text x=\"20\" y=\"48\" fill=\"#8b949e\" font-size=\"10.5\" font-family=\"ui-monospace,monospace\">coverage=${m.domains_reported}/6 (${html_escape(m.coverage)}) | regressed=${m.domains_regressed} improved=${m.domains_improved} clear=${m.domains_clear} missing=${m.domains_missing} | +${m.total_introduced} intro -${m.total_fixed} fixed =${m.total_persisted} keep</text>")
     let gx = svg_w - 156u64
     out.push_str("<rect x=\"${gx}\" y=\"14\" width=\"136\" height=\"38\" rx=\"8\" fill=\"${gate_bg}\" stroke=\"${gate_bd}\" stroke-width=\"1.8\"/>")
     out.push_str("<text x=\"${gx + 68u64}\" y=\"32\" fill=\"${gate_fg}\" font-size=\"14\" font-weight=\"700\" text-anchor=\"middle\" font-family=\"ui-monospace,monospace\">GATE: ${html_escape(m.gate_verdict)}</text>")
@@ -746,11 +869,14 @@ pub fn emit_diff_matrix_svg(m: DiffMatrixReport) -> str {
     }
 
     for i in 0u64..m.domains.len() {
-        let cx = 20u64 + i * (card_w + gap)
-        dm_push_card(mut out, cx, 84u64, card_w, card_h, m.domains[i])
+        let col = i % cols_n
+        let row = i / cols_n
+        let cx = 20u64 + col * (card_w + gap)
+        let cy = 84u64 + row * (card_h + gap)
+        dm_push_card(mut out, cx, cy, card_w, card_h, m.domains[i])
     }
 
-    let ey = 84u64 + card_h + 14u64
+    let ey = 84u64 + grid_h + 14u64
     for d in m.extra_domains {
         let cols = dm_card_colors(d.gate_state)
         out.push_str("<g data-domain=\"${html_escape(d.domain)}\" data-state=\"${html_escape(d.gate_state)}\">")
