@@ -261,6 +261,13 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             description: "Correlates static (`bundletrace` `BT-MCP-CACHE-001`/`BT-MCP-TTL-001`), runtime (`agenttap` `MCP-2026-PROTO-001/002`/`MCP-2026-CACHE-001/002`), and reconciled endpoint (`agentir` `RECON-WIRE-DOWNGRADE-001`/`RECON-WIRE-CACHELEAK-001`) MCP `2026-07-28` downgrade or shared-cache secret findings with cross-tool corroboration or secret exposure."
             remediation: "Set `cacheScope` to `private`/`none` with `ttlMs: 0` on secret-bearing MCP responses, enforce strict `2026-07-28` header/`_meta` version parity, and rotate any exposed tokens."
         },
+        CorrRuleDoc {
+            id: "HUNT-CORR-038", title: "Native Addon / WebMCP Supply-Chain Execution Chain"
+            severity: .Critical
+            tags: ["kill-chain", "supply-chain", "binary", "ffi", "ai-agent", "webmcp", "attack.execution", "attack.t1574.006", "cwe-427"]
+            description: "Correlates packaged JS native-addon loading or WebMCP tool registration (`bundletrace` `BT-NATIVELOAD-001`/`BT-WEBMCP-001`) with binary loader/FFI risk (`bloodray` `BRAY031`/`BRAY032`/`BRAY034`, `blood-sbom` `BSBOM-BIN-008..013`/`BSBOM-FFI-008`/`BSBOM-FFI-009`), unsigned bundle artifacts (`BT-SIGN-001`/`BT-SIGN-002`), or runtime MCP telemetry (`agenttap`/`agentir`)."
+            remediation: "Pin and code-sign packaged native addons, restrict `Ffi.links` exports to reviewed root entrypoints, and enforce strict WebMCP tool schema validation plus runtime MCP policy checks."
+        },
     ]
 }
 

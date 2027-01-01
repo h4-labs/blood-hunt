@@ -53,7 +53,7 @@ fetch_blood_tool bloodray   v9.3.0  bloodray
 fetch_blood_tool blood-evtx v0.14.0 blood-evtx
 fetch_blood_tool blood-pcap v0.14.0 blood-pcap
 fetch_blood_tool blood-yara v0.13.0 blood-yara
-fetch_blood_tool blood-hunt v2.11.0 blood-hunt
+fetch_blood_tool blood-hunt v2.12.0 blood-hunt
 if [ "$(uname -m)" = "x86_64" ]; then
   fetch_bundletrace v0.19.0
 else
@@ -166,8 +166,11 @@ fi
 "${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format sarif > "$OUT_DIR/matrix.sarif"
 "${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format junit > "$OUT_DIR/matrix.junit.xml"
 
-# Independently verify the emitted 8-domain gate matrix and issue a tamper-evident receipt
-MV_ARGS=(--require-all --min-coverage 8 --max-score 1000)
+# Independently verify the emitted 8-domain gate matrix bound to all 8 raw diff artifacts
+MV_ARGS=(--require-all --require-sources --min-coverage 8 --max-score 1000)
+for df in "${DIFFS[@]}"; do
+  MV_ARGS+=(--source "$df")
+done
 set +e
 "${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" "${MV_ARGS[@]}" --format summary > "$OUT_DIR/matrix-receipt.txt"
 MV_RC=$?
@@ -183,12 +186,13 @@ fi
 "${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" "${MV_ARGS[@]}" --format sarif > "$OUT_DIR/matrix-receipt.sarif"
 "${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" "${MV_ARGS[@]}" --format junit > "$OUT_DIR/matrix-receipt.junit.xml"
 
-# Independently validate generated matrix JSON, SARIF 2.1.0, SVG, JUnit XML, and matrix-verify receipt
-python3 - "$OUT_DIR" <<'PYEOF'
-import json, re, subprocess, sys, xml.etree.ElementTree as ET
+# Independently validate generated matrix JSON, SARIF 2.1.0, SVG, JUnit XML, and source-bound matrix-verify receipt
+python3 - "$OUT_DIR" "${DIFFS[@]}" <<'PYEOF'
+import hashlib, json, re, subprocess, sys, xml.etree.ElementTree as ET
 from pathlib import Path
 
 d = Path(sys.argv[1])
+diffs = sys.argv[2:]
 mj = json.loads((d / "matrix.json").read_text(encoding="utf-8"))
 assert mj["schema"] == "blood-hunt-diff-matrix/v1"
 assert mj["coverage"] == "full" and mj["domains_reported"] == 8 and mj["domains_missing"] == 0
@@ -203,6 +207,7 @@ assert jt.tag == "testsuites" and jt.attrib["tests"] == "8"
 mr = json.loads((d / "matrix-receipt.json").read_text(encoding="utf-8"))
 assert mr["schema"] == "blood-hunt-matrix-receipt/v1"
 assert mr["verified"] is True and mr["tampered"] is False
+assert mr["source_bound"] is True and mr["sources_matched"] == 8 and mr["sources_checked"] == 8
 assert re.fullmatch(r"[0-9a-f]{64}", mr["receipt_sha256"])
 mr_svg = (d / "matrix-receipt.svg").read_text(encoding="utf-8")
 assert "<script" not in mr_svg.lower() and ET.fromstring(mr_svg).tag.endswith("svg")
@@ -211,7 +216,7 @@ assert mr_sar["version"] == "2.1.0" and len(mr_sar["runs"][0]["results"]) == 0
 mr_jt = ET.fromstring((d / "matrix-receipt.junit.xml").read_text(encoding="utf-8"))
 assert mr_jt.tag == "testsuites" and mr_jt.attrib["failures"] == "0"
 
-# Negative control: forged PASS/0 matrix must fail matrix-verify with exit 3
+# Negative control 1: forged PASS/0 header must fail matrix-verify with exit 3
 forged = dict(mj)
 forged["gate_verdict"] = "PASS"
 forged["composite_score"] = 0
@@ -224,7 +229,32 @@ proc = subprocess.run(
 assert proc.returncode == 3, f"expected rc=3 on forged matrix, got {proc.returncode}"
 mf = json.loads(proc.stdout)
 assert mf["verified"] is False and mf["tampered"] is True and len(mf["tamper_reasons"]) >= 1
-print(f"suite_audit: verified 8/8 matrix gate={mj['gate_verdict']} score={mj['composite_score']}/1000 receipt={mr['receipt_sha256'][:16]} (forged_rc=3)")
+
+# Negative control 2: consistently rehashed domain metric forgery must fail source-bound matrix-verify with MV-SOURCE-MISMATCH
+rehashed = json.loads(json.dumps(mj))
+rehashed["domains"][0]["introduced_count"] = int(rehashed["domains"][0]["introduced_count"]) + 1
+rehashed["domains"][0]["regression_score"] = min(1000, int(rehashed["domains"][0]["regression_score"]) + 50)
+rehashed["domains"][0]["verdict"] = "regressed"
+rehashed["domains"][0]["claimed_verdict"] = "regressed"
+rehashed["domains"][0]["gate_state"] = "regressed"
+rehashed["composite_score"] = min(1000, sum(int(x["regression_score"]) for x in rehashed["domains"] if x.get("present")))
+rehashed["gate_verdict"] = "BLOCK"
+cust_lines = [f"{x['domain']}:{x['sha256']}" for x in rehashed["domains"] if x.get("present")]
+rehashed["bundle_sha256"] = hashlib.sha256("\n".join(cust_lines).encode("utf-8")).hexdigest()
+rehashed_path = d / "matrix-rehashed-lie.json"
+rehashed_path.write_text(json.dumps(rehashed), encoding="utf-8")
+src_flags = []
+for df in diffs:
+    src_flags.extend(["--source", df])
+proc2 = subprocess.run(
+    [str(d / "bin" / "blood-hunt"), "matrix-verify", str(rehashed_path), "--require-sources", *src_flags, "--format", "sarif"],
+    capture_output=True, text=True, check=False,
+)
+assert proc2.returncode == 3, f"expected rc=3 on rehashed metric forgery, got {proc2.returncode}"
+ms2 = json.loads(proc2.stdout)
+assert ms2["runs"][0]["properties"]["verified"] is False
+assert any(r["ruleId"] == "MV-SOURCE-MISMATCH" for r in ms2["runs"][0]["results"]), ms2["runs"][0]["results"]
+print(f"suite_audit: verified 8/8 source-bound matrix gate={mj['gate_verdict']} score={mj['composite_score']}/1000 receipt={mr['receipt_sha256'][:16]} (forged_rc=3, rehashed_rc=3)")
 PYEOF
 
 cat "$OUT_DIR/summary.txt"

@@ -90,6 +90,8 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
     let bt_diff_ev: Vec<str> = []; let bt_diff_tools: Vec<str> = []; let bt_diff_ents: Vec<str> = []
     let ai_diff_ev: Vec<str> = []; let ai_diff_tools: Vec<str> = []; let ai_diff_ents: Vec<str> = []
     let mcp26_ev: Vec<str> = []; let mcp26_tools: Vec<str> = []; let mcp26_ents: Vec<str> = []
+    let addon_webmcp_ev: Vec<str> = []; let addon_webmcp_tools: Vec<str> = []; let addon_webmcp_ents: Vec<str> = []
+    let addon_corrob_ev: Vec<str> = []; let addon_corrob_tools: Vec<str> = []; let addon_corrob_ents: Vec<str> = []
 
     for f in findings {
         let lbl = "${f.tool}:${f.rule_id} (${f.artifact})"
@@ -291,6 +293,16 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             if sc_ffi_ev.len() < 8u64 { push_unique_str(mut sc_ffi_ev, lbl) }
             push_unique_str(mut sc_ffi_tools, f.tool)
             push_unique_str(mut sc_ffi_ents, f.entity)
+        }
+        if f.rule_id == "BT-NATIVELOAD-001" || f.rule_id == "BT-WEBMCP-001" {
+            if addon_webmcp_ev.len() < 8u64 { push_unique_str(mut addon_webmcp_ev, lbl) }
+            push_unique_str(mut addon_webmcp_tools, f.tool)
+            push_unique_str(mut addon_webmcp_ents, f.entity)
+        }
+        if f.rule_id == "BRAY031" || f.rule_id == "BRAY032" || f.rule_id == "BRAY034" || f.rule_id == "BSBOM-BIN-008" || f.rule_id == "BSBOM-BIN-009" || f.rule_id == "BSBOM-BIN-010" || f.rule_id == "BSBOM-BIN-011" || f.rule_id == "BSBOM-BIN-012" || f.rule_id == "BSBOM-BIN-013" || f.rule_id == "BSBOM-FFI-008" || f.rule_id == "BSBOM-FFI-009" || f.rule_id == "BT-SIGN-001" || f.rule_id == "BT-SIGN-002" || f.tool == "agenttap" || f.tool == "agentir" {
+            if addon_corrob_ev.len() < 8u64 { push_unique_str(mut addon_corrob_ev, lbl) }
+            push_unique_str(mut addon_corrob_tools, f.tool)
+            push_unique_str(mut addon_corrob_ents, f.entity)
         }
         if f.rule_id == "BYARA-RWX-001" || f.rule_id == "BYARA-054" || f.rule_id == "BYARA-056" || f.rule_id == "PCAP-SEC-032" || f.rule_id == "PCAP-SEC-033" {
             if mem_rwx_ev.len() < 8u64 { push_unique_str(mut mem_rwx_ev, lbl) }
@@ -730,6 +742,17 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
         if ts.len() >= 2u64 || secret_ev.len() > 0u64 {
             match find_corr_rule("HUNT-CORR-037") {
                 .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-037", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+                .None => {}
+            }
+        }
+    }
+    if addon_webmcp_ev.len() > 0u64 && addon_corrob_ev.len() > 0u64 {
+        let ts = merge_str_lists(addon_webmcp_tools.view_of(), addon_corrob_tools.view_of(), 16u64)
+        let es = merge_str_lists(addon_webmcp_ents.view_of(), addon_corrob_ents.view_of(), 16u64)
+        let ev = merge_str_lists(addon_webmcp_ev.view_of(), addon_corrob_ev.view_of(), 12u64)
+        if ts.len() >= 2u64 {
+            match find_corr_rule("HUNT-CORR-038") {
+                .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-038", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
                 .None => {}
             }
         }

@@ -10,6 +10,7 @@ pub struct MatrixVerifyPolicy {
     pub min_coverage: u64
     pub max_score: u64
     pub expect_gate: str
+    pub require_sources: bool = false
 }
 
 @derive(Eq, Show)
@@ -23,6 +24,10 @@ pub struct MatrixReceipt {
     pub bundle_sha256: str
     pub tampered: bool
     pub tamper_reasons: Vec<str>
+    pub source_bound: bool
+    pub sources_checked: u64
+    pub sources_matched: u64
+    pub source_reasons: Vec<str>
     pub policy: MatrixVerifyPolicy
     pub policy_violations: Vec<str>
     pub verified: bool
@@ -36,6 +41,7 @@ pub fn default_matrix_verify_policy() -> MatrixVerifyPolicy {
         min_coverage: 0u64
         max_score: 1000u64
         expect_gate: ""
+        require_sources: false
     }
 }
 
@@ -62,15 +68,117 @@ pub fn parse_matrix_verify_policy(raw: [u8]) -> Result<MatrixVerifyPolicy, str> 
         min_coverage: min_cov
         max_score: max_sc
         expect_gate: exp_g
+        require_sources: md_bool(root, "require_sources")
     })
 }
 
 pub fn verify_matrix_snapshot(snap: MatrixSnapshot, policy: MatrixVerifyPolicy) -> MatrixReceipt {
-    mv_build_receipt(snap, policy)
+    mv_build_receipt(snap, [], policy)
 }
 
-fn mv_build_receipt(snap: MatrixSnapshot, policy: MatrixVerifyPolicy) -> MatrixReceipt {
+pub fn verify_matrix_snapshot_with_sources(snap: MatrixSnapshot, sources: [DomainDiffEntry], policy: MatrixVerifyPolicy) -> MatrixReceipt {
+    mv_build_receipt(snap, sources, policy)
+}
+
+fn mv_check_source_entry(claim: DomainDiffEntry, src: DomainDiffEntry, mut reasons: Vec<str>) -> bool {
+    let ok = true
+    if claim.sha256 != src.sha256 {
+        reasons.push("source:${claim.domain}:sha256 matrix=${dm_trunc(claim.sha256, 16u64)} source=${dm_trunc(src.sha256, 16u64)}")
+        ok = false
+    }
+    if claim.verdict != src.verdict {
+        reasons.push("source:${claim.domain}:verdict matrix=${claim.verdict} source=${src.verdict}")
+        ok = false
+    }
+    if claim.regression_score != src.regression_score {
+        reasons.push("source:${claim.domain}:regression_score matrix=${claim.regression_score} source=${src.regression_score}")
+        ok = false
+    }
+    if claim.introduced_count != src.introduced_count {
+        reasons.push("source:${claim.domain}:introduced_count matrix=${claim.introduced_count} source=${src.introduced_count}")
+        ok = false
+    }
+    if claim.fixed_count != src.fixed_count {
+        reasons.push("source:${claim.domain}:fixed_count matrix=${claim.fixed_count} source=${src.fixed_count}")
+        ok = false
+    }
+    if claim.persisted_count != src.persisted_count {
+        reasons.push("source:${claim.domain}:persisted_count matrix=${claim.persisted_count} source=${src.persisted_count}")
+        ok = false
+    }
+    ok
+}
+
+fn mv_build_receipt(snap: MatrixSnapshot, sources: [DomainDiffEntry], policy: MatrixVerifyPolicy) -> MatrixReceipt {
     let violations: Vec<str> = []
+    let src_reasons: Vec<str> = []
+    let src_map: std.SecureMap<str, DomainDiffEntry> = std.SecureMap.with_key(derive_sip_key("blood-hunt-mv-src"))
+    let src_seen_in_matrix: std.SecureMap<str, bool> = std.SecureMap.with_key(derive_sip_key("blood-hunt-mv-seen"))
+    let src_domains: Vec<str> = []
+    let src_checked: u64 = 0u64
+    let src_matched: u64 = 0u64
+    let src_tampered = false
+    for se in sources {
+        let dk = se.domain.clone()
+        let prev_opt: Option<DomainDiffEntry> = try { .Some(src_map.get(dk.clone())?) } catch { std.NotFound { .. } => .None }
+        if prev_opt.is_some() {
+            src_reasons.push("source:${dk}:duplicate_source")
+            src_tampered = true
+            continue
+        }
+        let _ = src_map.insert(dk.clone(), se.clone())
+        src_domains.push(dk)
+    }
+    for d in snap.matrix.domains {
+        if !d.present { continue }
+        let hit_opt: Option<DomainDiffEntry> = try { .Some(src_map.get(d.domain.clone())?) } catch { std.NotFound { .. } => .None }
+        match hit_opt {
+            .Some(se) => {
+                let _ = src_seen_in_matrix.insert(d.domain.clone(), true)
+                src_checked += 1u64
+                if mv_check_source_entry(d, se, mut src_reasons) {
+                    src_matched += 1u64
+                } else {
+                    src_tampered = true
+                }
+            }
+            .None => {
+                if policy.require_sources {
+                    violations.push("require_sources violated: missing raw diff artifact for domain '${d.domain}'")
+                }
+            }
+        }
+    }
+    for d in snap.matrix.extra_domains {
+        if !d.present { continue }
+        let hit_opt: Option<DomainDiffEntry> = try { .Some(src_map.get(d.domain.clone())?) } catch { std.NotFound { .. } => .None }
+        match hit_opt {
+            .Some(se) => {
+                let _ = src_seen_in_matrix.insert(d.domain.clone(), true)
+                src_checked += 1u64
+                if mv_check_source_entry(d, se, mut src_reasons) {
+                    src_matched += 1u64
+                } else {
+                    src_tampered = true
+                }
+            }
+            .None => {
+                if policy.require_sources {
+                    violations.push("require_sources violated: missing raw diff artifact for domain '${d.domain}'")
+                }
+            }
+        }
+    }
+    for dk in src_domains {
+        let seen_opt: Option<bool> = try { .Some(src_seen_in_matrix.get(dk.clone())?) } catch { std.NotFound { .. } => .None }
+        if seen_opt.is_none() {
+            src_reasons.push("source:${dk}:unclaimed_source")
+            src_tampered = true
+        }
+    }
+    let all_present_matched = snap.matrix.domains_reported + snap.matrix.extra_domains.len() == src_matched && src_checked == src_matched && !src_tampered
+    let source_bound = src_domains.len() > 0u64 && all_present_matched && src_reasons.len() == 0u64
+
     if policy.require_all && snap.matrix.domains_missing > 0u64 {
         violations.push("require_all violated: ${snap.matrix.domains_missing} of 8 core domains missing")
     }
@@ -84,18 +192,21 @@ fn mv_build_receipt(snap: MatrixSnapshot, policy: MatrixVerifyPolicy) -> MatrixR
     if exp_norm.len() > 0u64 && snap.matrix.gate_verdict != exp_norm {
         violations.push("expect_gate violated: recomputed=${snap.matrix.gate_verdict} != expected=${exp_norm}")
     }
-    let verified = !snap.tampered && violations.len() == 0u64
+    let tampered = snap.tampered || src_tampered
+    let verified = !tampered && violations.len() == 0u64
     let r_parts: Vec<str> = [
         "blood-hunt-matrix-receipt/v1",
         "verified=${verified}",
-        "tampered=${snap.tampered}",
+        "tampered=${tampered}",
+        "src_bound=${source_bound}",
+        "src=${src_matched}/${src_checked}",
         "gate=${snap.matrix.gate_verdict}",
         "claimed=${snap.claimed_gate}",
         "score=${snap.matrix.composite_score}",
         "rep=${snap.matrix.domains_reported}",
         "miss=${snap.matrix.domains_missing}",
         "bundle=${snap.matrix.bundle_sha256}",
-        "pol=${policy.require_all}|${policy.min_coverage}|${policy.max_score}|${exp_norm}",
+        "pol=${policy.require_all}|${policy.min_coverage}|${policy.max_score}|${exp_norm}|${policy.require_sources}",
     ]
     let r_sha = sha256_str_hex(std.text.join(r_parts, "|"))
     let doms: Vec<DomainDiffEntry> = []
@@ -110,13 +221,18 @@ fn mv_build_receipt(snap: MatrixSnapshot, policy: MatrixVerifyPolicy) -> MatrixR
         domains_reported: snap.matrix.domains_reported
         domains_missing: snap.matrix.domains_missing
         bundle_sha256: snap.matrix.bundle_sha256.clone()
-        tampered: snap.tampered
+        tampered: tampered
         tamper_reasons: t_reasons
+        source_bound: source_bound
+        sources_checked: src_checked
+        sources_matched: src_matched
+        source_reasons: src_reasons
         policy: MatrixVerifyPolicy {
             require_all: policy.require_all
             min_coverage: policy.min_coverage
             max_score: policy.max_score
             expect_gate: exp_norm
+            require_sources: policy.require_sources
         }
         policy_violations: violations
         verified: verified
@@ -129,7 +245,7 @@ pub fn emit_matrix_receipt_json(r: MatrixReceipt) -> str {
     let out = std.bytes.Bytes.with_capacity(2048u64)
     out.push_str("{\"schema\":\"blood-hunt-matrix-receipt/v1\",\"version\":")
     push_json_str(mut out, VERSION)
-    out.push_str(",\"verified\":${r.verified},\"tampered\":${r.tampered},\"snapshot_version\":")
+    out.push_str(",\"verified\":${r.verified},\"tampered\":${r.tampered},\"source_bound\":${r.source_bound},\"sources_checked\":${r.sources_checked},\"sources_matched\":${r.sources_matched},\"snapshot_version\":")
     push_json_str(mut out, r.snapshot_version)
     out.push_str(",\"claimed_gate\":")
     push_json_str(mut out, r.claimed_gate)
@@ -139,12 +255,17 @@ pub fn emit_matrix_receipt_json(r: MatrixReceipt) -> str {
     push_json_str(mut out, r.bundle_sha256)
     out.push_str(",\"receipt_sha256\":")
     push_json_str(mut out, r.receipt_sha256)
-    out.push_str(",\"policy\":{\"require_all\":${r.policy.require_all},\"min_coverage\":${r.policy.min_coverage},\"max_score\":${r.policy.max_score},\"expect_gate\":")
+    out.push_str(",\"policy\":{\"require_all\":${r.policy.require_all},\"min_coverage\":${r.policy.min_coverage},\"max_score\":${r.policy.max_score},\"require_sources\":${r.policy.require_sources},\"expect_gate\":")
     push_json_str(mut out, r.policy.expect_gate)
     out.push_str("},\"tamper_reasons\":[")
     for i in 0u64..r.tamper_reasons.len() {
         if i > 0u64 { out.push_byte(44u8) }
         push_json_str(mut out, r.tamper_reasons[i])
+    }
+    out.push_str("],\"source_reasons\":[")
+    for i in 0u64..r.source_reasons.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        push_json_str(mut out, r.source_reasons[i])
     }
     out.push_str("],\"policy_violations\":[")
     for i in 0u64..r.policy_violations.len() {
@@ -158,11 +279,14 @@ pub fn emit_matrix_receipt_json(r: MatrixReceipt) -> str {
 pub fn emit_matrix_receipt_summary(r: MatrixReceipt) -> str {
     let status = if r.verified { "VERIFIED" } else { "FAILED" }
     let out = std.bytes.Bytes.new()
-    out.push_str("blood-hunt matrix-verify v${VERSION} | STATUS=${status} | gate=${r.recomputed_gate} (claimed=${r.claimed_gate}) | coverage=${r.domains_reported}/8 | composite=${r.composite_score}/1000\n")
+    out.push_str("blood-hunt matrix-verify v${VERSION} | STATUS=${status} | gate=${r.recomputed_gate} (claimed=${r.claimed_gate}) | coverage=${r.domains_reported}/8 | composite=${r.composite_score}/1000 | source_bound=${r.source_bound} (${r.sources_matched}/${r.sources_checked})\n")
     out.push_str("bundle_sha256=${r.bundle_sha256}\n")
     out.push_str("receipt_sha256=${r.receipt_sha256}\n")
     for tr in r.tamper_reasons {
         out.push_str("  [TAMPER] $tr\n")
+    }
+    for sr in r.source_reasons {
+        out.push_str("  [SOURCE] $sr\n")
     }
     for pv in r.policy_violations {
         out.push_str("  [POLICY] $pv\n")
@@ -175,11 +299,16 @@ pub fn emit_matrix_receipt_md(r: MatrixReceipt) -> str {
     let out = std.bytes.Bytes.new()
     out.push_str("# blood-hunt Matrix Integrity Receipt (`${status}`)\n\n")
     out.push_str("- **Gate:** `${r.recomputed_gate}` (claimed: `${r.claimed_gate}`) | **Composite:** `${r.composite_score}/1000` | **Coverage:** `${r.domains_reported}/8`\n")
-    out.push_str("- **Tampered:** `${r.tampered}` | **Bundle SHA-256:** `${r.bundle_sha256}`\n")
+    out.push_str("- **Tampered:** `${r.tampered}` | **Source-bound:** `${r.source_bound}` (${r.sources_matched}/${r.sources_checked}) | **Bundle SHA-256:** `${r.bundle_sha256}`\n")
     out.push_str("- **Receipt SHA-256:** `${r.receipt_sha256}`\n\n")
     if r.tamper_reasons.len() > 0u64 {
         out.push_str("## Integrity Failures\n")
         for tr in r.tamper_reasons { out.push_str("- `${tr}`\n") }
+        out.push_str("\n")
+    }
+    if r.source_reasons.len() > 0u64 {
+        out.push_str("## Source Binding Failures\n")
+        for sr in r.source_reasons { out.push_str("- `${sr}`\n") }
         out.push_str("\n")
     }
     if r.policy_violations.len() > 0u64 {
@@ -203,7 +332,7 @@ pub fn emit_matrix_receipt_svg(r: MatrixReceipt) -> str {
     out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${svg_w} ${svg_h}\" width=\"${svg_w}\" height=\"${svg_h}\" role=\"img\" aria-label=\"blood-hunt matrix integrity receipt\" data-verified=\"${r.verified}\" data-tampered=\"${r.tampered}\">")
     out.push_str("<rect width=\"${svg_w}\" height=\"${svg_h}\" rx=\"12\" fill=\"#0d1117\" stroke=\"#30363d\"/>")
     out.push_str("<text x=\"20\" y=\"32\" fill=\"#e6edf3\" font-size=\"17\" font-weight=\"700\" font-family=\"ui-monospace,monospace\">blood-hunt matrix-verify v${html_escape(VERSION)} — Integrity Receipt</text>")
-    out.push_str("<text x=\"20\" y=\"54\" fill=\"#8b949e\" font-size=\"11\" font-family=\"ui-monospace,monospace\">Gate: ${html_escape(r.recomputed_gate)} (claimed ${html_escape(r.claimed_gate)}) | Composite: ${r.composite_score}/1000 | Coverage: ${r.domains_reported}/8 | Tamper: ${r.tamper_reasons.len()} | Policy: ${r.policy_violations.len()}</text>")
+    out.push_str("<text x=\"20\" y=\"54\" fill=\"#8b949e\" font-size=\"11\" font-family=\"ui-monospace,monospace\">Gate: ${html_escape(r.recomputed_gate)} (claimed ${html_escape(r.claimed_gate)}) | Composite: ${r.composite_score}/1000 | Coverage: ${r.domains_reported}/8 | Src: ${r.sources_matched}/${r.sources_checked} | Tamper: ${r.tamper_reasons.len() + r.source_reasons.len()} | Policy: ${r.policy_violations.len()}</text>")
     out.push_str("<rect x=\"${svg_w - 146u64}\" y=\"18\" width=\"126\" height=\"32\" rx=\"16\" fill=\"${bc.1}\" stroke=\"${bc.2}\" stroke-width=\"1.8\"/>")
     out.push_str("<text x=\"${svg_w - 83u64}\" y=\"39\" fill=\"${bc.0}\" font-size=\"12\" font-weight=\"700\" text-anchor=\"middle\" font-family=\"ui-monospace,monospace\">${badge}</text>")
 
@@ -256,8 +385,9 @@ pub fn emit_matrix_receipt_sarif(r: MatrixReceipt) -> str {
     push_json_str(mut out, VERSION)
     out.push_str(",\"informationUri\":\"https://github.com/h4-labs/blood-hunt\",\"rules\":[")
     out.push_str("{\"id\":\"MV-MATRIX-TAMPERED\",\"name\":\"MatrixIntegrityMismatch\",\"shortDescription\":{\"text\":\"Matrix verdict, composite score, missing count, or digest disagreed with recomputed values\"},\"defaultConfiguration\":{\"level\":\"error\"}},")
+    out.push_str("{\"id\":\"MV-SOURCE-MISMATCH\",\"name\":\"MatrixSourceMismatch\",\"shortDescription\":{\"text\":\"Matrix domain digest or metric disagreed with the raw differential source artifact\"},\"defaultConfiguration\":{\"level\":\"error\"}},")
     out.push_str("{\"id\":\"MV-POLICY-VIOLATION\",\"name\":\"MatrixPolicyViolation\",\"shortDescription\":{\"text\":\"Recomputed matrix violated an explicit verification policy assertion\"},\"defaultConfiguration\":{\"level\":\"error\"}}")
-    out.push_str("]}},\"properties\":{\"schema\":\"blood-hunt-matrix-receipt/v1\",\"verified\":${r.verified},\"tampered\":${r.tampered},\"recomputed_gate\":")
+    out.push_str("]}},\"properties\":{\"schema\":\"blood-hunt-matrix-receipt/v1\",\"verified\":${r.verified},\"tampered\":${r.tampered},\"source_bound\":${r.source_bound},\"sources_checked\":${r.sources_checked},\"sources_matched\":${r.sources_matched},\"recomputed_gate\":")
     push_json_str(mut out, r.recomputed_gate)
     out.push_str(",\"composite_score\":${r.composite_score},\"domains_reported\":${r.domains_reported},\"receipt_sha256\":")
     push_json_str(mut out, r.receipt_sha256)
@@ -265,6 +395,9 @@ pub fn emit_matrix_receipt_sarif(r: MatrixReceipt) -> str {
     let first = true
     for tr in r.tamper_reasons {
         first = mv_push_sarif_res(mut out, first, MvSarifItem { rule_id: "MV-MATRIX-TAMPERED", msg: "Integrity failure: ${tr}", sha: r.receipt_sha256.clone() })
+    }
+    for sr in r.source_reasons {
+        first = mv_push_sarif_res(mut out, first, MvSarifItem { rule_id: "MV-SOURCE-MISMATCH", msg: "Source binding failure: ${sr}", sha: r.receipt_sha256.clone() })
     }
     for pv in r.policy_violations {
         first = mv_push_sarif_res(mut out, first, MvSarifItem { rule_id: "MV-POLICY-VIOLATION", msg: "Policy failure: ${pv}", sha: r.receipt_sha256.clone() })
@@ -274,7 +407,7 @@ pub fn emit_matrix_receipt_sarif(r: MatrixReceipt) -> str {
 }
 
 pub fn emit_matrix_receipt_junit(r: MatrixReceipt) -> str {
-    let failures = r.tamper_reasons.len() + r.policy_violations.len()
+    let failures = r.tamper_reasons.len() + r.source_reasons.len() + r.policy_violations.len()
     let tests = if failures == 0u64 { 1u64 } else { failures }
     let out = std.bytes.Bytes.with_capacity(2048u64)
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
@@ -284,6 +417,9 @@ pub fn emit_matrix_receipt_junit(r: MatrixReceipt) -> str {
     out.push_str("      <property name=\"schema\" value=\"blood-hunt-matrix-receipt/v1\"/>\n")
     out.push_str("      <property name=\"verified\" value=\"${r.verified}\"/>\n")
     out.push_str("      <property name=\"tampered\" value=\"${r.tampered}\"/>\n")
+    out.push_str("      <property name=\"source_bound\" value=\"${r.source_bound}\"/>\n")
+    out.push_str("      <property name=\"sources_checked\" value=\"${r.sources_checked}\"/>\n")
+    out.push_str("      <property name=\"sources_matched\" value=\"${r.sources_matched}\"/>\n")
     out.push_str("      <property name=\"recomputed_gate\" value=\"${xml_escape(r.recomputed_gate)}\"/>\n")
     out.push_str("      <property name=\"composite_score\" value=\"${r.composite_score}\"/>\n")
     out.push_str("      <property name=\"domains_reported\" value=\"${r.domains_reported}\"/>\n")
@@ -294,6 +430,9 @@ pub fn emit_matrix_receipt_junit(r: MatrixReceipt) -> str {
     } else {
         for tr in r.tamper_reasons {
             out.push_str("    <testcase classname=\"blood-hunt.matrix-verify\" name=\"integrity\"><failure type=\"matrix_tampered\" message=\"${xml_escape(tr)}\">MV-MATRIX-TAMPERED</failure></testcase>\n")
+        }
+        for sr in r.source_reasons {
+            out.push_str("    <testcase classname=\"blood-hunt.matrix-verify\" name=\"source-binding\"><failure type=\"source_mismatch\" message=\"${xml_escape(sr)}\">MV-SOURCE-MISMATCH</failure></testcase>\n")
         }
         for pv in r.policy_violations {
             out.push_str("    <testcase classname=\"blood-hunt.matrix-verify\" name=\"policy\"><failure type=\"policy_violation\" message=\"${xml_escape(pv)}\">MV-POLICY-VIOLATION</failure></testcase>\n")
@@ -320,6 +459,33 @@ pub fn render_matrix_receipt(r: MatrixReceipt, fmt: str) -> Result<str, str> {
 pub fn matrix_verify_bytes(raw: [u8], policy_raw: [u8], fmt: str) -> Result<str, str> {
     let snap = md_parse_snapshot(raw, "matrix")?
     let pol = parse_matrix_verify_policy(policy_raw)?
-    let rec = mv_build_receipt(snap, pol)
+    let rec = mv_build_receipt(snap, [], pol)
+    render_matrix_receipt(rec, fmt)
+}
+
+pub fn matrix_verify_with_sources_bytes(raw: [u8], source_bundle: [u8], policy_raw: [u8], fmt: str) -> Result<str, str> {
+    let snap = md_parse_snapshot(raw, "matrix")?
+    let pol = parse_matrix_verify_policy(policy_raw)?
+    let entries: Vec<DomainDiffEntry> = []
+    if source_bundle.len() > 0u64 {
+        let start: u64 = 0u64
+        let idx: u64 = 0u64
+        for i in 0u64..source_bundle.len() {
+            if source_bundle[i] == 0x1Eu8 {
+                if i > start {
+                    idx += 1u64
+                    let e = dm_parse_entry(source_bundle[start..i], "source-${idx}.json")?
+                    entries.push(e)
+                }
+                start = i + 1u64
+            }
+        }
+        if start < source_bundle.len() {
+            idx += 1u64
+            let e = dm_parse_entry(source_bundle[start..source_bundle.len()], "source-${idx}.json")?
+            entries.push(e)
+        }
+    }
+    let rec = mv_build_receipt(snap, entries.view_of(), pol)
     render_matrix_receipt(rec, fmt)
 }

@@ -25,18 +25,48 @@ fn enrich_rule_tags(tool: str, rid: str, mut tags: Vec<str>) {
     if r_up == "BRAY031" || r_up == "BRAY032" {
         if !tags.contains("attack.t1574.006") { tags.push("attack.t1574.006") }
     }
-    if r_up == "BSBOM-BIN-008" || r_up == "BSBOM-BIN-009" || r_up == "BSBOM-BIN-010" || r_up == "BSBOM-BIN-011" || r_up == "BSBOM-BIN-012" || r_up == "BSBOM-BIN-013" {
+    if r_up == "BSBOM-BIN-008" || r_up == "BSBOM-BIN-009" || r_up == "BSBOM-BIN-010" || r_up == "BSBOM-BIN-011" || r_up == "BSBOM-BIN-012" || r_up == "BSBOM-BIN-013" || r_up == "BSBOM-FFI-008" || r_up == "BSBOM-FFI-009" {
         if !tags.contains("binary") { tags.push("binary") }
         if !tags.contains("supply-chain") { tags.push("supply-chain") }
+        if (r_up == "BSBOM-FFI-008" || r_up == "BSBOM-FFI-009") && !tags.contains("ffi") { tags.push("ffi") }
     }
-    if r_up.starts_with("BT-SC-") || r_up.starts_with("BT-AI-") || r_up.starts_with("BT-MCP-") || t_low == "bundletrace" {
+    if r_up == "BSBOM-CAP-002" || r_up == "BSBOM-GRANT-001" {
         if !tags.contains("supply-chain") { tags.push("supply-chain") }
-        if r_up.contains("SCRIPT-003") || r_up.contains("SCRIPT-004") || r_up.starts_with("BT-AI-") || r_up.starts_with("BT-MCP-") {
+        if !tags.contains("capability") { tags.push("capability") }
+    }
+    if r_up == "BSBOM-WASM-001" {
+        if !tags.contains("supply-chain") { tags.push("supply-chain") }
+        if !tags.contains("wasm") { tags.push("wasm") }
+    }
+    if r_up.starts_with("BT-SC-") || r_up.starts_with("BT-AI-") || r_up.starts_with("BT-MCP-") || r_up == "BT-WEBMCP-001" || r_up == "BT-NATIVELOAD-001" || r_up == "BT-FUSE-CVE-001" || r_up.starts_with("BT-SIGN-") || r_up.starts_with("BT-NPMRC-") || t_low == "bundletrace" {
+        if !tags.contains("supply-chain") { tags.push("supply-chain") }
+        if r_up.contains("SCRIPT-003") || r_up.contains("SCRIPT-004") || r_up.starts_with("BT-AI-") || r_up.starts_with("BT-MCP-") || r_up == "BT-WEBMCP-001" {
             if !tags.contains("ai-agent") { tags.push("ai-agent") }
         }
         if r_up.starts_with("BT-MCP-") {
             if !tags.contains("mcp") { tags.push("mcp") }
             if !tags.contains("mcp-2026") { tags.push("mcp-2026") }
+        }
+        if r_up == "BT-WEBMCP-001" {
+            if !tags.contains("mcp") { tags.push("mcp") }
+            if !tags.contains("webmcp") { tags.push("webmcp") }
+        }
+        if r_up == "BT-NATIVELOAD-001" {
+            if !tags.contains("binary") { tags.push("binary") }
+            if !tags.contains("ffi") { tags.push("ffi") }
+            if !tags.contains("attack.t1574.006") { tags.push("attack.t1574.006") }
+        }
+        if r_up == "BT-FUSE-CVE-001" {
+            if !tags.contains("electron") { tags.push("electron") }
+            if !tags.contains("cwe-295") { tags.push("cwe-295") }
+        }
+        if r_up.starts_with("BT-SIGN-") {
+            if !tags.contains("unsigned") { tags.push("unsigned") }
+            if !tags.contains("cwe-347") { tags.push("cwe-347") }
+        }
+        if r_up.starts_with("BT-NPMRC-") {
+            if !tags.contains("secret") { tags.push("secret") }
+            if !tags.contains("attack.t1552") { tags.push("attack.t1552") }
         }
     }
     if r_up.starts_with("MCP-") || r_up.starts_with("DLP-") || r_up.starts_with("AGENTIR-") || r_up.starts_with("RECON-WIRE-") || t_low == "agenttap" || t_low == "agentir" {
@@ -744,7 +774,9 @@ fn ingest_single_json_object(raw: [u8], source_name: str, mut out: Vec<HuntFindi
                     let tgs: Vec<str> = ["supply-chain"]
                     if rid.contains("TLS") { tgs.push("cwe-295"); tgs.push("crypto") }
                     else if rid.contains("CRYPTO") { tgs.push("cwe-327"); tgs.push("crypto") }
-                    else if rid.contains("FFI") || rid.contains("UNSAFE") || rid.contains("SYM") { tgs.push("ffi"); tgs.push("cwe-119") }
+                    else if rid.contains("FFI") || rid.contains("UNSAFE") || rid.contains("SYM") { tgs.push("ffi"); tgs.push("cwe-119"); if rid == "BSBOM-FFI-008" || rid == "BSBOM-FFI-009" { tgs.push("binary") } }
+                    else if rid == "BSBOM-CAP-002" || rid == "BSBOM-GRANT-001" { tgs.push("capability") }
+                    else if rid == "BSBOM-WASM-001" { tgs.push("wasm") }
                     else if rid.contains("DRIFT") || rid.contains("HASH") || rid.contains("PIN") { tgs.push("cwe-354") }
                     else if rid.contains("ADV") { tgs.push("cwe-1104") }
                     else if rid.contains("ARCH") { tgs.push("cwe-22") }
@@ -879,6 +911,12 @@ fn ingest_single_json_object(raw: [u8], source_name: str, mut out: Vec<HuntFindi
                     else if rid == "PCAP-SEC-028" { tgs.push("attack.t1021.006"); tgs.push("attack.lateral-movement"); tgs.push("cleartext"); tgs.push("winrm") }
                     else if rid == "PCAP-SEC-029" { tgs.push("attack.t1190"); tgs.push("cleartext"); tgs.push("datastore"); tgs.push("elasticsearch") }
                     else if rid == "PCAP-SEC-030" { tgs.push("attack.t1613"); tgs.push("cleartext"); tgs.push("container"); tgs.push("k8s") }
+                    else if rid == "PCAP-SEC-031" { tgs.push("attack.command-and-control"); tgs.push("attack.t1071.004"); tgs.push("doh") }
+                    else if rid == "PCAP-SEC-032" { tgs.push("attack.command-and-control"); tgs.push("attack.t1573.002") }
+                    else if rid == "PCAP-SEC-033" { tgs.push("attack.defense-evasion"); tgs.push("attack.t1071.001") }
+                    else if rid == "PCAP-SEC-034" { tgs.push("attack.discovery"); tgs.push("attack.t1046"); tgs.push("attack.t1568.002"); tgs.push("dga") }
+                    else if rid == "PCAP-SEC-035" { tgs.push("attack.collection"); tgs.push("attack.t1119"); tgs.push("dns") }
+                    else if rid == "PCAP-SEC-036" { tgs.push("attack.exfiltration"); tgs.push("attack.t1048.003"); tgs.push("dns") }
                     out.push(HuntFinding {
                         tool: "blood-pcap"
                         source_file: source_name.clone()

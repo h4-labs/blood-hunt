@@ -34,10 +34,10 @@ async function runCall(inputBytes, fmt) {
 }
 
 const rules = JSON.parse(await runCall(new Uint8Array(0), "rules"));
-assert.equal(rules.rules.length, 37);
+assert.equal(rules.rules.length, 38);
 const tags = JSON.parse(await runCall(new Uint8Array(0), "tags"));
 assert.ok(tags.tags.length >= 9);
-console.log(`PASS [2/6]: rules JSON (37 HUNT-CORR rules, ${tags.tags.length} tags)`);
+console.log(`PASS [2/6]: rules JSON (38 HUNT-CORR rules, ${tags.tags.length} tags)`);
 
 const bundle = [
   JSON.stringify({ schema: "blood-yara-report/v1", source: "host-a.bin", matches: [{ rule_id: "BYARA-001", rule_name: "Inject", severity: "critical", tags: ["attack.t1055"] }] }),
@@ -46,7 +46,7 @@ const bundle = [
 ].join("\x1e");
 const repGlobal = JSON.parse(await runCall(new TextEncoder().encode(bundle), "json"));
 assert.equal(repGlobal.schema, "blood-hunt-report/v1");
-assert.equal(repGlobal.version, "2.11.0");
+assert.equal(repGlobal.version, "2.12.0");
 assert.equal(repGlobal.bundle_sha256.length, 64);
 assert.equal(repGlobal.evidence_digests.length, 3);
 assert.ok(repGlobal.correlations.some((c) => c.rule_id === "HUNT-CORR-001"));
@@ -289,5 +289,42 @@ assert.ok(mvBad.runs[0].results.some((r) => r.ruleId === "MV-MATRIX-TAMPERED"));
 assert.ok(mvBad.runs[0].results.some((r) => r.ruleId === "MV-POLICY-VIOLATION"));
 const mvSvg = await runMatrixVerify(JSON.stringify({ ...JSON.parse(JSON.stringify(dmObj)), gate_verdict: "PASS" }), "{}", "svg");
 assert.ok(mvSvg.includes('data-verified="false"') && mvSvg.includes('data-tampered="true"') && !mvSvg.includes("<script"));
-console.log("PASS [10/10]: bhunt_matrix_verify integrity receipt JSON/SARIF/SVG/policy verified in 0-import wasm32");
+console.log("PASS [10/11]: bhunt_matrix_verify integrity receipt JSON/SARIF/SVG/policy verified in 0-import wasm32");
+
+async function runMatrixVerifySources(mxJson, srcBundle, polJson, fmt) {
+  const inst = await WebAssembly.instantiate(mod, {});
+  const w = inst.exports;
+  if (typeof w.__wasm_call_ctors === "function") w.__wasm_call_ctors();
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const mU = enc.encode(mxJson), sU = enc.encode(srcBundle), pU = enc.encode(polJson), fU = enc.encode(fmt);
+  const mL = Math.max(mU.length, 1), sL = Math.max(sU.length, 1), pL = Math.max(pU.length, 1), fL = Math.max(fU.length, 1);
+  let outCap = 65536;
+  let mP = w.blood_alloc(mL, 16) >>> 0, sP = w.blood_alloc(sL, 16) >>> 0, pP = w.blood_alloc(pL, 16) >>> 0, fP = w.blood_alloc(fL, 16) >>> 0, outP = w.blood_alloc(outCap, 16) >>> 0;
+  let trapped = false;
+  try {
+    new Uint8Array(w.memory.buffer, mP, mU.length).set(mU);
+    new Uint8Array(w.memory.buffer, sP, sU.length).set(sU);
+    new Uint8Array(w.memory.buffer, pP, pU.length).set(pU);
+    new Uint8Array(w.memory.buffer, fP, fU.length).set(fU);
+    let n = w.bhunt_matrix_verify_sources(mP, mU.length, sP, sU.length, pP, pU.length, fP, fU.length, outP, outCap);
+    if (n < 0) {
+      w.blood_free(outP, outCap); outCap = (-n) + 64; outP = w.blood_alloc(outCap, 16) >>> 0;
+      n = w.bhunt_matrix_verify_sources(mP, mU.length, sP, sU.length, pP, pU.length, fP, fU.length, outP, outCap);
+    }
+    assert.ok(n >= 0);
+    return dec.decode(new Uint8Array(w.memory.buffer, outP, n));
+  } catch (e) { trapped = true; throw e; }
+  finally { if (!trapped) { w.blood_free(mP, mL); w.blood_free(sP, sL); w.blood_free(pP, pL); w.blood_free(fP, fL); w.blood_free(outP, outCap); } }
+}
+
+const rawSrcAtap = JSON.stringify({ schema: "agenttap-diff/v1", base: "s1", head: "s2", verdict: "clear", regression_score: 0, introduced_count: 0, fixed_count: 0, persisted_count: 0, new_servers_count: 0, removed_servers_count: 0, items: [] });
+const mvsOk = JSON.parse(await runMatrixVerifySources(cleanDm, rawSrcAtap, JSON.stringify({ require_sources: true }), "json"));
+assert.equal(mvsOk.verified, true);
+assert.equal(mvsOk.source_bound, true);
+assert.equal(mvsOk.sources_matched, 1);
+const rawSrcReg = JSON.stringify({ schema: "agenttap-diff/v1", base: "s1", head: "s2", verdict: "regressed", regression_score: 300, introduced_count: 1, fixed_count: 0, persisted_count: 0, new_servers_count: 1, removed_servers_count: 0, items: [] });
+const mvsLie = JSON.parse(await runMatrixVerifySources(cleanDm, rawSrcReg, JSON.stringify({ require_sources: true }), "sarif"));
+assert.equal(mvsLie.runs[0].properties.verified, false);
+assert.ok(mvsLie.runs[0].results.some((r) => r.ruleId === "MV-SOURCE-MISMATCH"));
+console.log("PASS [11/11]: bhunt_matrix_verify_sources source-bound attestation & rehash forgery detection verified in 0-import wasm32");
 console.log("ALL WASM32 NODE RUNTIME TESTS PASSED");

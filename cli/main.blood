@@ -14,7 +14,7 @@ fn usage() needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("  blood-hunt diff <BASELINE_JSON> <CURRENT_JSON> [--format summary|json|md|svg|navigator] [--fail-on-regression]")
     std.sys.Stdio.eprintln("  blood-hunt diff-matrix <DIFF1> [DIFF2 ...] [--format summary|json|md|svg|sarif|junit] [--require-all] [--fail-on-regression]")
     std.sys.Stdio.eprintln("  blood-hunt matrix-diff <BASE_MATRIX.json> <HEAD_MATRIX.json> [--format summary|json|md|svg|sarif|junit] [--fail-on-regression]")
-    std.sys.Stdio.eprintln("  blood-hunt matrix-verify <MATRIX.json> [--format summary|json|md|svg|sarif|junit] [--require-all] [--min-coverage N] [--max-score N] [--expect-gate PASS|WARN|BLOCK]")
+    std.sys.Stdio.eprintln("  blood-hunt matrix-verify <MATRIX.json> [--format summary|json|md|svg|sarif|junit] [--require-all] [--min-coverage N] [--max-score N] [--expect-gate PASS|WARN|BLOCK] [--source DIFF.json ...] [--require-sources]")
     std.sys.Stdio.eprintln("  blood-hunt rules [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt tags [--format json]")
     std.sys.Stdio.eprintln("  blood-hunt explain <RULE_ID>")
@@ -81,7 +81,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let m13 = check_matrix_diff_model(false)
         let r14 = check_matrix_verify_model(true)
         let m14 = check_matrix_verify_model(false)
-        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated && !r4.violated && m4.violated && !r5.violated && m5.violated && !r6.violated && m6.violated && !r7.violated && m7.violated && !r8.violated && m8.violated && !r9.violated && m9.violated && !r10.violated && m10.violated && !r11.violated && m11.violated && !r12.violated && m12.violated && !r13.violated && m13.violated && !r14.violated && m14.violated
+        let r15 = check_source_bound_matrix_model(true)
+        let m15 = check_source_bound_matrix_model(false)
+        let ok = !r1.violated && m1.violated && !r2.violated && m2.violated && !r3.violated && m3.violated && !r4.violated && m4.violated && !r5.violated && m5.violated && !r6.violated && m6.violated && !r7.violated && m7.violated && !r8.violated && m8.violated && !r9.violated && m9.violated && !r10.violated && m10.violated && !r11.violated && m11.violated && !r12.violated && m12.violated && !r13.violated && m13.violated && !r14.violated && m14.violated && !r15.violated && m15.violated
         let _ = try { write_stdout_str("risk_score_bounds: ok=${!r1.violated} states=${r1.states_checked} mutant_caught=${m1.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("corr_dedup: ok=${!r2.violated} states=${r2.states_checked} mutant_caught=${m2.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("ingest_size_cap: ok=${!r3.violated} states=${r3.states_checked} mutant_caught=${m3.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
@@ -96,6 +98,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let _ = try { write_stdout_str("diff_matrix_export: ok=${!r12.violated} states=${r12.states_checked} mutant_caught=${m12.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("matrix_diff_trajectory: ok=${!r13.violated} states=${r13.states_checked} mutant_caught=${m13.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         let _ = try { write_stdout_str("matrix_verify_integrity: ok=${!r14.violated} states=${r14.states_checked} mutant_caught=${m14.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
+        let _ = try { write_stdout_str("source_bound_matrix: ok=${!r15.violated} states=${r15.states_checked} mutant_caught=${m15.violated}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
         return if ok { 0u8 } else { 1u8 }
     }
     if cmd == "rules" {
@@ -252,6 +255,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     }
     if cmd == "matrix-verify" {
         let vfiles: Vec<str> = []
+        let src_files: Vec<str> = []
         let vfmt = "summary"
         let pol = default_matrix_verify_policy()
         let vi: u64 = 1u64
@@ -260,6 +264,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             let a = args[vi].clone()
             if (a == "--format" || a == "-f") && vi + 1u64 < args.len() { vfmt = args[vi + 1u64].clone(); vi += 2u64 }
             else if a == "--require-all" { pol.require_all = true; vi += 1u64 }
+            else if a == "--require-sources" { pol.require_sources = true; vi += 1u64 }
+            else if a == "--source" && vi + 1u64 < args.len() { src_files.push(args[vi + 1u64].clone()); vi += 2u64 }
             else if a == "--min-coverage" && vi + 1u64 < args.len() {
                 let n = try { std.num.parse_u64(args[vi + 1u64])? } catch { _ => { std.sys.Stdio.eprintln("blood-hunt: invalid --min-coverage"); return 2u8 } }
                 if n > 8u64 { std.sys.Stdio.eprintln("blood-hunt: --min-coverage must be in 0..8"); return 2u8 }
@@ -296,7 +302,18 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             .Ok(x) => x
             .Err(msg) => { std.sys.Stdio.eprintln("blood-hunt: $msg"); return 2u8 }
         }
-        let rec = verify_matrix_snapshot(snap, pol)
+        let src_entries: Vec<DomainDiffEntry> = []
+        for sfp in src_files {
+            let s_raw = try { std.sys.Fs.read(sfp)? } catch { std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("blood-hunt: failed to read --source '$sfp'")
+                return 1u8
+            } }
+            match dm_parse_entry(s_raw.view_of(), sfp) {
+                .Ok(e) => src_entries.push(e)
+                .Err(msg) => { std.sys.Stdio.eprintln("blood-hunt: source '$sfp': $msg"); return 2u8 }
+            }
+        }
+        let rec = verify_matrix_snapshot_with_sources(snap, src_entries.view_of(), pol)
         match render_matrix_receipt(rec, vfmt) {
             .Ok(out_s) => {
                 let _ = try { write_stdout_str("${out_s}\n")? } catch { std.sys.IoError { .. } => return 1u8 }
