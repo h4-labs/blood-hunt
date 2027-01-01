@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:;">
-<title>blood-hunt v1.7.0 — Offline Zero-Authority Incident Studio</title>
+<title>blood-hunt v2.0.0 — Offline Zero-Authority Incident Studio</title>
 <style>
   :root { --bg:#0d1117; --panel:#161b22; --panel2:#1c2128; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --ok:#3fb950; --blue:#58a6ff; --red:#ff7b72; --amber:#f0883e; --yellow:#d29922; }
   * { box-sizing:border-box; }
@@ -52,8 +52,8 @@
 </head>
 <body>
 <header>
-  <div class="brand">blood-hunt <span class="badge accent">v1.7.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
-  <div><span class="badge">28 HUNT-CORR rules</span> <span class="badge">0 WASM imports</span> <span class="badge">caps: [] core</span> <span class="badge">SHA-256 custody</span></div>
+  <div class="brand">blood-hunt <span class="badge accent">v2.0.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
+  <div><span class="badge">30 HUNT-CORR rules</span> <span class="badge">0 WASM imports</span> <span class="badge">caps: [] core</span> <span class="badge">Tarjan choke points</span></div>
 </header>
 <main>
   <label class="drop" id="dropZone">
@@ -69,6 +69,8 @@
       <option value="entity">Entity-Scoped (same host/artifact)</option>
     </select>
     <button class="btn hidden" id="dlHtmlBtn">Download Offline HTML Dossier</button>
+    <button class="btn hidden" id="dlAgSvgBtn">Download Attack Graph SVG</button>
+    <button class="btn hidden" id="dlAgJsonBtn">Download Attack Graph JSON</button>
     <button class="btn hidden" id="dlNavBtn">Download ATT&amp;CK Navigator Layer</button>
     <button class="btn hidden" id="dlTacBtn">Download Tactics JSON</button>
   </div>
@@ -76,14 +78,20 @@
   <div class="custody-bar hidden" id="custodyBar"></div>
   <div id="results" class="hidden">
     <div class="tabs" id="viewTabs">
-      <button class="tab active" data-tab="graph">Kill-Chain Graph</button>
+      <button class="tab active" data-tab="attack">Attack Graph (Tarjan)</button>
+      <button class="tab" data-tab="graph">Bipartite Graph</button>
       <button class="tab" data-tab="alerts">Correlated Alerts</button>
       <button class="tab" data-tab="tactics">Tactics &amp; Blast Radius</button>
       <button class="tab" data-tab="swimlanes">Entity Swimlanes</button>
       <button class="tab" data-tab="custody">Chain of Custody</button>
       <button class="tab" data-tab="exports">Exports</button>
     </div>
-    <section id="tab-graph">
+    <section id="tab-attack">
+      <div class="status" id="attackSummary" style="margin-bottom:8px"></div>
+      <div class="graph-wrap" id="attackGraphBox"></div>
+      <table style="margin-top:12px"><thead><tr><th>Kind</th><th>Choke Point</th><th>Degree</th><th>Comps After Cut</th><th>Isolated Nodes</th><th>Blast Reduction</th></tr></thead><tbody id="chokeBody"></tbody></table>
+    </section>
+    <section id="tab-graph" class="hidden">
       <div class="graph-wrap" id="graphBox"></div>
       <div class="status" id="graphHint">Click any tool, correlation chain, or entity node to highlight its connected edges. Click again to clear.</div>
     </section>
@@ -107,6 +115,8 @@
     </section>
     <section id="tab-exports" class="hidden">
       <div class="toolbar">
+        <button class="btn" data-fmt="attack-graph">Attack Graph JSON</button>
+        <button class="btn" data-fmt="attack-graph-svg">Attack Graph SVG</button>
         <button class="btn" data-fmt="html">HTML Dossier</button>
         <button class="btn" data-fmt="mermaid">Mermaid Kill-Chain</button>
         <button class="btn" data-fmt="sarif">SARIF 2.1.0</button>
@@ -121,7 +131,7 @@
       <pre class="out" id="exportOut">Select an export format above.</pre>
     </section>
   </div>
-  <footer>blood-hunt v1.7.0 — Pure Blood <code>0.0.29</code> (<code>deps: []</code>, <code>caps: []</code> core; 0-import <code>wasm32</code>). Strict CSP, zero external requests.</footer>
+  <footer>blood-hunt v2.0.0 — Pure Blood <code>0.0.30</code> (<code>deps: []</code>, <code>caps: []</code> core; 0-import <code>wasm32</code>). Strict CSP, zero external requests.</footer>
 </main>
 <script>
 (() => {
@@ -225,8 +235,14 @@
 
   function render(rep) {
     lastRep = rep;
-    $("kpis").classList.remove("hidden"); $("results").classList.remove("hidden"); $("dlHtmlBtn").classList.remove("hidden"); $("dlNavBtn").classList.remove("hidden"); $("dlTacBtn").classList.remove("hidden");
-    $("kpis").innerHTML = [["Scope", rep.scope], ["Risk Score", `${rep.risk_score}/100`], ["Grade", rep.risk_grade], ["Findings", rep.total_findings], ["Tools", (rep.tools||[]).length], ["Correlations", (rep.correlations||[]).length], ["Tactic Stages", `${rep.tactic_span||0}/12`]]
+    $("kpis").classList.remove("hidden"); $("results").classList.remove("hidden"); $("dlHtmlBtn").classList.remove("hidden"); $("dlAgSvgBtn").classList.remove("hidden"); $("dlAgJsonBtn").classList.remove("hidden"); $("dlNavBtn").classList.remove("hidden"); $("dlTacBtn").classList.remove("hidden");
+    const ag = JSON.parse(callWasm(lastBundle, scopedFmt("attack-graph")));
+    const agSvg = callWasm(lastBundle, scopedFmt("attack-graph-svg"));
+    $("attackGraphBox").innerHTML = agSvg;
+    const sp = ag.shortest_kill_chain || {};
+    $("attackSummary").textContent = sp.hops ? `Shortest kill chain (${sp.hops} hops -> ${sp.target_stage || "stage"}): ${(sp.labels || []).join(" -> ")} | ${ag.choke_points.length} Tarjan articulation point(s) across ${ag.base_components} component(s).` : `No connected kill-chain path found (${ag.node_count} nodes, ${ag.edge_count} edges, ${ag.base_components} component(s)).`;
+    $("chokeBody").innerHTML = (ag.choke_points || []).map(cp => `<tr><td><span class="tag">${esc(cp.kind)}</span></td><td><strong>${esc(cp.label)}</strong></td><td>${esc(cp.degree)}</td><td>${esc(cp.components_after_removal)}</td><td>${esc(cp.isolated_nodes)}</td><td><span class="sev ${cp.blast_reduction_pct>=50?"critical":cp.blast_reduction_pct>=30?"high":"medium"}">-${esc(cp.blast_reduction_pct)}%</span></td></tr>`).join("") || `<tr><td colspan="6" style="color:var(--dim)">No articulation-point choke points detected (graph is biconnected or sparse).</td></tr>`;
+    $("kpis").innerHTML = [["Scope", rep.scope], ["Risk Score", `${rep.risk_score}/100`], ["Grade", rep.risk_grade], ["Findings", rep.total_findings], ["Tools", (rep.tools||[]).length], ["Correlations", (rep.correlations||[]).length], ["Choke Pts", (ag.choke_points||[]).length], ["Tactic Stages", `${rep.tactic_span||0}/12`]]
       .map(([l,v]) => `<div class="kpi"><div class="lbl">${esc(l)}</div><div class="val">${esc(v)}</div></div>`).join("");
     if (rep.bundle_sha256) {
       $("custodyBar").classList.remove("hidden");
@@ -309,6 +325,24 @@
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   });
+  $("dlAgSvgBtn").addEventListener("click", () => {
+    if (!lastBundle || !wasmModule) return;
+    const svg = callWasm(lastBundle, scopedFmt("attack-graph-svg"));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+    a.download = "blood-hunt-attack-graph.svg";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+  $("dlAgJsonBtn").addEventListener("click", () => {
+    if (!lastBundle || !wasmModule) return;
+    const js = callWasm(lastBundle, scopedFmt("attack-graph"));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([js], { type: "application/json;charset=utf-8" }));
+    a.download = "blood-hunt-attack-graph.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
   $("dlNavBtn").addEventListener("click", () => {
     if (!lastBundle || !wasmModule) return;
     const nav = callWasm(lastBundle, scopedFmt("navigator"));
@@ -330,7 +364,7 @@
   $("viewTabs").addEventListener("click", ev => {
     const btn = ev.target.closest("button.tab"); if (!btn) return;
     $("viewTabs").querySelectorAll("button.tab").forEach(b => b.classList.toggle("active", b === btn));
-    ["graph","alerts","tactics","swimlanes","custody","exports"].forEach(t => $(`tab-${t}`).classList.toggle("hidden", t !== btn.dataset.tab));
+    ["attack","graph","alerts","tactics","swimlanes","custody","exports"].forEach(t => $(`tab-${t}`).classList.toggle("hidden", t !== btn.dataset.tab));
   });
   $("scopeSel").addEventListener("change", rerun);
   document.querySelectorAll("button[data-fmt]").forEach(b => {
