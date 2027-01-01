@@ -5,8 +5,8 @@ Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain co
 - **Core isolation:** `core/` and `wasm/` declare `deps: []`, `caps: []`, `test_caps: []`.
 - **Minimal CLI & MCP authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]`. Zero `.Net`, zero `.Process`, zero `allow_ffi` (verified by `9/9` compile-time `service_wiring` leak controls).
 - **Zero-import WASM32 Incident Studio:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`0` host imports, strict CSP, zero external requests) — includes a **one-click 6-tool Demo Incident Case**, interactive clickable **SVG Kill-Chain Attack Graph** (`Tools -> Correlated Chains -> Entities`), **Entity Swimlane Timeline**, **Chain-of-Custody SHA-256 Manifest**, Global vs Entity-Scoped toggle, and direct offline **HTML Dossier** download.
-- **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v1.4.1` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier, ATT&CK Navigator v4.5 layer & tactics/blast-radius JSON outputs, `--exclude-rule` / `--baseline` delta gating, and `--fail-on` CI gating.
-- **Verification (`v1.4.1`):** `blood check`, `blood lint` (`0/0/0`), `17/17` uncached tests, `--seeds 20` fuzzing, `9/9` compile-time capability leak controls, `8/8` formal state-machine models with mutant proofs, `16/16` stdio MCP `2026-07-28` checks (`10` tools), reproducible dual `wasm32-unknown-unknown` build (`656,267 B` raw), and `6/6` Node.js `wasm32` runtime tests.
+- **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v1.5.0` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier, ATT&CK Navigator v4.5 layer & tactics/blast-radius JSON outputs, JUnit XML (`--format junit`), `--exclude-rule` / `--baseline` delta gating, and `--fail-on` CI gating.
+- **Verification (`v1.5.0`):** `blood check`, `blood lint` (`0/0/0`), `18/18` uncached tests, `--seeds 20` fuzzing, `9/9` compile-time capability leak controls, `8/8` formal state-machine models with mutant proofs, `18/18` streaming stdio MCP `2026-07-28` checks (`10` tools, live reply before EOF + JUnit XML), reproducible dual `wasm32-unknown-unknown` build (`676,088 B` raw), and `6/6` Node.js `wasm32` runtime tests.
 
 > **Note:** Chain-of-custody SHA-256 digests use pre-alpha Blood `std.crypto.sha256` for provenance and change detection, not cryptographic compliance certification.
 
@@ -66,7 +66,7 @@ blood-hunt mcp
 ## GitHub Action
 
 ```yaml
-- uses: h4-labs/blood-hunt@v1.4.1
+- uses: h4-labs/blood-hunt@v1.5.0
   with:
     paths: "sbom.sarif evtx.json pcap.json yara.json"
     scope: entity
@@ -88,4 +88,4 @@ Apache-2.0. See [LICENSE](LICENSE) and [SECURITY.md](SECURITY.md).
 
 ## Cross-Suite Self-Audit
 
-Run `bash examples/suite_audit.sh ./suite-audit-out` to fetch SHA-256-verified releases of `blood-sbom`, `bloodray`, `blood-evtx`, `blood-pcap`, `blood-yara`, and `blood-hunt`, scan the `blood-hunt` ELF64 binary plus minimal EVTX/PCAP fixtures, and generate `correlated.sarif`, `custody.json`, `graph.mmd`, and `dossier.html` (also scheduled weekly in `.github/workflows/h4-suite-audit.yml`).
+Run `bash examples/suite_audit.sh ./suite-audit-out` to fetch SHA-256-verified releases of `blood-sbom`, `bloodray`, `blood-evtx`, `blood-pcap`, `blood-yara`, and `blood-hunt`, scan the `blood-hunt` ELF64 binary plus minimal EVTX/PCAP fixtures, and generate `correlated.sarif`, `custody.json`, `graph.mmd`, `dossier.html`, and `junit.xml` (also scheduled weekly in `.github/workflows/h4-suite-audit.yml`).

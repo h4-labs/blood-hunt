@@ -449,3 +449,36 @@ test "v141_bsbom_bin_012_013_and_ja4s_enrichment" {
     assert has_corr(rep, "HUNT-CORR-018")
     assert has_corr(rep, "HUNT-CORR-024")
 }
+
+test "v150_emit_junit_escapes_xml_and_reports_correlations" {
+    assert xml_escape("<a\"'&>") == "&lt;a&quot;&apos;&amp;&gt;"
+    let empty_rep = correlate_findings([], [])
+    let ok_xml = match render_report(empty_rep, "junit") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert ok_xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+    assert ok_xml.contains("tests=\"1\" failures=\"0\"")
+    assert ok_xml.contains("name=\"no_correlations\"")
+
+    let rep = correlate_findings([], [])
+    rep.correlations.push(CorrelatedAlert {
+        rule_id: "HUNT-CORR-001",
+        title: "Exec <C2> & \"Beacon\"",
+        severity: .Critical,
+        confidence: "high",
+        tags: ["kill-chain"],
+        tools: ["blood-evtx", "blood-pcap"],
+        entities: ["host'1"],
+        evidence: ["<ev>&\"1\""],
+        rationale: "chain <detected>",
+        remediation: "isolate host",
+    })
+    let fail_xml = emit_junit(rep)
+    assert fail_xml.contains("tests=\"1\" failures=\"1\"")
+    assert fail_xml.contains("Exec &lt;C2&gt; &amp; &quot;Beacon&quot;")
+    assert fail_xml.contains("host&apos;1")
+    assert fail_xml.contains("&lt;ev&gt;&amp;&quot;1&quot;")
+    assert fail_xml.contains("chain &lt;detected&gt;")
+    assert fail_xml.contains("Remediation: isolate host")
+}

@@ -663,3 +663,72 @@ pub fn emit_navigator_json(r: HuntReport) -> str {
     out.push_str("]}")
     std.text.from_utf8_lossy(out.view_of())
 }
+
+pub fn xml_escape(s: str) -> str {
+    let b = std.bytes.of_str(s)
+    let out = std.bytes.Bytes.with_capacity(b.len() + 16u64)
+    for i in 0u64..b.len() {
+        let ch = b[i]
+        match ch {
+            38u8 => out.push_str("&amp;")
+            60u8 => out.push_str("&lt;")
+            62u8 => out.push_str("&gt;")
+            34u8 => out.push_str("&quot;")
+            39u8 => out.push_str("&apos;")
+            9u8 => out.push_byte(ch)
+            10u8 => out.push_byte(ch)
+            13u8 => out.push_byte(ch)
+            _ => {
+                if ch < 32u8 {
+                    out.push_byte(32u8)
+                } else {
+                    out.push_byte(ch)
+                }
+            }
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Emits CI-friendly JUnit XML covering all correlated kill-chain alerts.
+pub fn emit_junit(r: HuntReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    let n_corr = r.correlations.len()
+    let total_tests = if n_corr == 0u64 { 1u64 } else { n_corr }
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    out.push_str("<testsuites name=\"blood-hunt\" tests=\"${total_tests}\" failures=\"${n_corr}\" errors=\"0\">\n")
+    out.push_str("  <testsuite name=\"blood-hunt-${xml_escape(VERSION)}-${xml_escape(r.scope)}\" tests=\"${total_tests}\" failures=\"${n_corr}\" errors=\"0\">\n")
+    out.push_str("    <properties>\n")
+    out.push_str("      <property name=\"risk_score\" value=\"${r.risk_score}\"/>\n")
+    out.push_str("      <property name=\"risk_grade\" value=\"${xml_escape(r.risk_grade)}\"/>\n")
+    out.push_str("      <property name=\"total_findings\" value=\"${r.total_findings}\"/>\n")
+    out.push_str("      <property name=\"tactic_span\" value=\"${r.tactic_span}\"/>\n")
+    out.push_str("      <property name=\"progression_depth\" value=\"${r.progression_depth}\"/>\n")
+    if r.bundle_sha256.len() > 0u64 {
+        out.push_str("      <property name=\"bundle_sha256\" value=\"${xml_escape(r.bundle_sha256)}\"/>\n")
+    }
+    out.push_str("    </properties>\n")
+    if n_corr == 0u64 {
+        out.push_str("    <testcase classname=\"blood-hunt\" name=\"no_correlations\"/>\n")
+    } else {
+        for c in r.correlations {
+            let sev = severity_str(c.severity)
+            let tools_s = std.text.join(c.tools, ",")
+            let ents_s = std.text.join(c.entities, ",")
+            let msg = "${c.title} [severity=${sev} confidence=${c.confidence} tools=${tools_s} entities=${ents_s}]"
+            out.push_str("    <testcase classname=\"blood-hunt.${xml_escape(c.rule_id)}\" name=\"${xml_escape(c.title)}\">\n")
+            out.push_str("      <failure type=\"${xml_escape(sev)}\" message=\"${xml_escape(msg)}\">")
+            out.push_str("${xml_escape(c.rationale)}")
+            for ev in c.evidence {
+                out.push_str("\n- ${xml_escape(ev)}")
+            }
+            if c.remediation.len() > 0u64 {
+                out.push_str("\nRemediation: ${xml_escape(c.remediation)}")
+            }
+            out.push_str("</failure>\n")
+            out.push_str("    </testcase>\n")
+        }
+    }
+    out.push_str("  </testsuite>\n</testsuites>\n")
+    std.text.from_utf8_lossy(out.view_of())
+}
