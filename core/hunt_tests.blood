@@ -735,3 +735,84 @@ test "v2.3.0 unified differential fabric correlates evtx-diff, pcap-diff, yara-d
     assert !has_corr(rep_fix, "HUNT-CORR-033")
     assert !has_corr(rep_fix, "HUNT-CORR-034")
 }
+
+test "v2.4.0 5-domain gate matrix enforces anti-forgery, require_all, XSS escaping, and Model 11" {
+    let t_js = "{\"schema\":\"bloodray-taint-diff/v1\",\"path_a\":\"a.elf\",\"path_b\":\"b.elf\",\"funcs_swept_a\":12,\"funcs_swept_b\":12,\"verdict\":\"remediated\",\"regression_score\":0,\"introduced_count\":0,\"fixed_count\":1,\"persisted_count\":0,\"flows\":[{\"state\":\"fixed\",\"rule_id\":\"TAINT001\",\"sink\":\"system\",\"source\":\"param:rdi\",\"func_before\":\"run_old\"}]}"
+    let s_js = "{\"base\":\"a\",\"head\":\"b\",\"net_new_caps_count\":1,\"widened_caps\":[\"net:+[Process]\"],\"narrowed_caps\":[],\"new_ffi\":[\"ffi_mod\"],\"new_unaudited\":[],\"new_binary_imports\":[],\"new_high_findings\":[],\"removed_deps\":[]}"
+    let e_js = "{\"schema\":\"blood-evtx-diff/v1\",\"base\":\"a.evtx\",\"head\":\"b.evtx\",\"verdict\":\"remediated\",\"regression_score\":0,\"introduced_count\":1,\"fixed_count\":0,\"persisted_count\":0,\"items\":[{\"state\":\"introduced\",\"category\":\"sigma\",\"rule_id\":\"SIG-9\",\"severity\":\"critical\",\"label\":\"<script>alert(1)</script>\"}]}"
+    let p_js = "{\"schema\":\"blood-pcap-diff/v1\",\"base\":\"a.pcap\",\"head\":\"b.pcap\",\"verdict\":\"clear\",\"regression_score\":0,\"introduced_count\":0,\"fixed_count\":0,\"persisted_count\":0,\"new_ja4_count\":0,\"items\":[]}"
+    let y_js = "{\"schema\":\"blood-yara-diff/v1\",\"base\":\"a.bin\",\"head\":\"b.bin\",\"verdict\":\"clear\",\"regression_score\":0,\"introduced_count\":0,\"fixed_count\":0,\"persisted_count\":0,\"rwx_delta\":[0,1],\"high_entropy_delta\":[0,0],\"items\":[]}"
+    let ag_js = "{\"schema\":\"blood-hunt-graph-diff/v1\",\"verdict\":\"remediated\",\"regression_score\":0,\"summary\":{\"nodes_added\":0,\"nodes_removed\":2,\"nodes_persisted\":2,\"edges_added\":0,\"edges_removed\":2,\"edges_persisted\":1},\"kill_chain\":{\"status\":\"severed\",\"baseline_hops\":3,\"current_hops\":0}}"
+
+    let bundle = "${t_js}\x1e${s_js}\x1e${e_js}\x1e${p_js}\x1e${y_js}\x1e${ag_js}"
+    let m_json = match diff_matrix_bundle_bytes(std.bytes.of_str(bundle).view_of(), "json") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert m_json.contains("\"schema\":\"blood-hunt-diff-matrix/v1\"")
+    assert m_json.contains("\"gate_verdict\":\"BLOCK\"")
+    assert m_json.contains("\"coverage\":\"full\"")
+    assert m_json.contains("\"domains_reported\":5")
+    assert m_json.contains("\"domains_missing\":0")
+
+    // Forged verdict="remediated" with introduced_count=1 and RWX 0->1 MUST stay BLOCK
+    let e_forged = match dm_parse_entry(std.bytes.of_str(e_js).view_of(), "evtx.json") { .Ok(v) => v, .Err(_) => { assert false; return } }
+    assert e_forged.gate_state == "regressed" && e_forged.regression_score > 0u64
+    let y_forged = match dm_parse_entry(std.bytes.of_str(y_js).view_of(), "yara.json") { .Ok(v) => v, .Err(_) => { assert false; return } }
+    assert y_forged.gate_state == "regressed" && y_forged.extra_metric == "RWX 0->1 ENT 0->0"
+
+    let m_svg = match diff_matrix_bundle_bytes(std.bytes.of_str(bundle).view_of(), "svg") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert m_svg.contains("aria-label=\"5-domain security gate matrix\"")
+    assert m_svg.contains("data-gate=\"BLOCK\"")
+    assert m_svg.contains("&lt;script&gt;alert(1)&lt;/script&gt;")
+    assert !m_svg.contains("<script")
+    assert m_svg.contains("Attack Graph")
+
+    // Missing domain under -strict must BLOCK even when present domain is remediated
+    let p_strict = match diff_matrix_bundle_bytes(std.bytes.of_str(t_js).view_of(), "json-strict") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert p_strict.contains("\"gate_verdict\":\"BLOCK\"") && p_strict.contains("\"domains_missing\":4")
+    let p_lax = match diff_matrix_bundle_bytes(std.bytes.of_str(t_js).view_of(), "json") {
+        .Ok(s) => s
+        .Err(_) => { assert false; return }
+    }
+    assert p_lax.contains("\"gate_verdict\":\"PASS\"") && p_lax.contains("\"coverage\":\"partial\"")
+
+    // Malformed JSON object must be rejected (lazy Cursor guard)
+    assert dm_parse_entry(std.bytes.of_str("{bad").view_of(), "bad.json") is .Err(_)
+    assert !check_diff_matrix_gate_model(true).violated && check_diff_matrix_gate_model(false).violated
+}
+
+test "v2.4.0 diff matrix conservation and score monotonicity hold across random subsets" (seed: u64, mut random: std.Tape) {
+    let entries: Vec<DomainDiffEntry> = []
+    let has_reg = false
+    for i in 0u64..5u64 {
+        if random.pick(2u64) == 0u64 { continue }
+        let sl = dm_core_slot(i)
+        let intro = random.pick(4u64)
+        let fixed = random.pick(4u64)
+        let pers = random.pick(4u64)
+        let sc = if intro > 0u64 { 100u64 + random.pick(901u64) } else { 0u64 }
+        let norm = dm_normalize_verdict("", intro, fixed, pers, sc)
+        if norm.1 == "regressed" { has_reg = true }
+        entries.push(DomainDiffEntry {
+            domain: sl.0, label: sl.1, tool: sl.2, schema: "test/v1", source_file: "f${i}",
+            base_ref: "a", head_ref: "b", sha256: "abc${i}", present: true,
+            verdict: norm.0, gate_state: norm.1, regression_score: sc,
+            introduced_count: intro, fixed_count: fixed, persisted_count: pers,
+            extra_metric: "", highlights: []
+        })
+    }
+    let req_all = random.pick(2u64) == 1u64
+    let m = build_diff_matrix(entries, [], req_all)
+    assert m.domains_reported + m.domains_missing == 5u64
+    assert m.domains_regressed + m.domains_improved + m.domains_clear == m.domains_reported
+    assert m.composite_score <= 1000u64 && m.composite_score >= m.max_score
+    let want_block = has_reg || (req_all && m.domains_missing > 0u64)
+    assert (m.gate_verdict == "BLOCK") == want_block
+}

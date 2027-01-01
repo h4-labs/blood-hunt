@@ -1,0 +1,794 @@
+// Pure-Blood 5-Domain Security Gate Matrix & Release Verdict Engine (deps: [], caps: []).
+// Aggregates differential proof JSONs from bloodray, blood-sbom, blood-evtx, blood-pcap,
+// blood-yara (plus optional blood-hunt-graph-diff/v1), recomputes tamper-resistant domain
+// verdicts and bounded regression scores (0..1000), hashes canonical per-domain evidence
+// with SHA-256 integrity digests, and renders summary, JSON, Markdown, or zero-script SVG.
+
+@derive(Eq, Show)
+pub struct DomainDiffEntry {
+    pub domain: str
+    pub label: str
+    pub tool: str
+    pub schema: str
+    pub source_file: str
+    pub base_ref: str
+    pub head_ref: str
+    pub sha256: str
+    pub present: bool
+    pub verdict: str
+    pub gate_state: str
+    pub regression_score: u64
+    pub introduced_count: u64
+    pub fixed_count: u64
+    pub persisted_count: u64
+    pub extra_metric: str
+    pub highlights: Vec<str>
+}
+
+@derive(Eq, Show)
+pub struct DiffMatrixReport {
+    pub domains: Vec<DomainDiffEntry>
+    pub extra_domains: Vec<DomainDiffEntry>
+    pub missing_domains: Vec<str>
+    pub domains_reported: u64
+    pub domains_missing: u64
+    pub domains_regressed: u64
+    pub domains_improved: u64
+    pub domains_clear: u64
+    pub total_introduced: u64
+    pub total_fixed: u64
+    pub total_persisted: u64
+    pub max_score: u64
+    pub composite_score: u64
+    pub coverage: str
+    pub require_all: bool
+    pub gate_verdict: str
+    pub bundle_sha256: str
+    pub warnings: Vec<str>
+}
+
+fn dm_opt(cur: std.json.Cursor, name: str) -> Option<std.json.Cursor> {
+    try { cur.opt_field(name)? } catch { std.json.Bad { .. } => .None }
+}
+
+fn dm_str(cur: std.json.Cursor, name: str) -> str {
+    match dm_opt(cur, name) {
+        .Some(fc) => {
+            let s_opt: Option<str> = try { .Some(fc.as_str()?) } catch { std.json.Bad { .. } => .None }
+            match s_opt { .Some(s) => s, .None => "" }
+        }
+        .None => ""
+    }
+}
+
+fn dm_u64(cur: std.json.Cursor, name: str) -> u64 {
+    match dm_opt(cur, name) {
+        .Some(fc) => try { fc.as_u64()? } catch { std.json.Bad { .. } => 0u64 }
+        .None => 0u64
+    }
+}
+
+fn dm_u64_pair(cur: std.json.Cursor, name: str) -> (bool, u64, u64) {
+    let arr = match dm_opt(cur, name) { .Some(a) => a, .None => return (false, 0u64, 0u64) }
+    let c = arr
+    let e0 = match j_next_elem(mut c) { .Some(x) => x, .None => return (false, 0u64, 0u64) }
+    let e1 = match j_next_elem(mut c) { .Some(x) => x, .None => return (false, 0u64, 0u64) }
+    let v0 = try { e0.as_u64()? } catch { std.json.Bad { .. } => return (false, 0u64, 0u64) }
+    let v1 = try { e1.as_u64()? } catch { std.json.Bad { .. } => return (false, 0u64, 0u64) }
+    (true, v0, v1)
+}
+
+fn dm_str_vec(cur: std.json.Cursor, name: str, cap: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let arr = match dm_opt(cur, name) { .Some(a) => a, .None => return out }
+    let c = arr
+    loop (i: u64 = 0u64) {
+        if i >= cap { break }
+        let el = match j_next_elem(mut c) { .Some(x) => x, .None => break }
+        let s_opt: Option<str> = try { .Some(el.as_str()?) } catch { std.json.Bad { .. } => .None }
+        match s_opt {
+            .Some(s) => {
+                if s.len() > 0u64 { out.push(s) }
+            }
+            .None => {}
+        }
+        continue(i + 1u64)
+    }
+    out
+}
+
+fn dm_trunc(s: str, max_len: u64) -> str {
+    if s.len() <= max_len { return s.clone() }
+    let end = if max_len > 2u64 { max_len - 2u64 } else { max_len }
+    loop {
+        if end > 0u64 && !s.is_char_boundary(end) { end -= 1u64; continue }
+        break
+    }
+    "${s[0u64..end]}.."
+}
+
+fn dm_pick(a: str, b: str) -> str {
+    if a.len() > 0u64 { a.clone() } else { b.clone() }
+}
+
+fn dm_clamp_score(v: u64) -> u64 {
+    if v > 1000u64 { 1000u64 } else { v }
+}
+
+fn dm_core_slot(idx: u64) -> (str, str, str) {
+    match idx {
+        0u64 => ("binary-taint", "Binary Taint", "bloodray")
+        1u64 => ("supply-chain", "Supply Chain", "blood-sbom")
+        2u64 => ("endpoint-evtx", "Endpoint EVTX", "blood-evtx")
+        3u64 => ("network-pcap", "Network PCAP", "blood-pcap")
+        _ => ("malware-yara", "Malware YARA", "blood-yara")
+    }
+}
+
+fn dm_empty_entry(domain: str, label: str, tool: str) -> DomainDiffEntry {
+    DomainDiffEntry {
+        domain: domain.clone()
+        label: label.clone()
+        tool: tool.clone()
+        schema: ""
+        source_file: ""
+        base_ref: ""
+        head_ref: ""
+        sha256: ""
+        present: false
+        verdict: "missing"
+        gate_state: "missing"
+        regression_score: 0u64
+        introduced_count: 0u64
+        fixed_count: 0u64
+        persisted_count: 0u64
+        extra_metric: ""
+        highlights: []
+    }
+}
+
+// Recompute authoritative verdict and gate_state from numeric counts so forged
+// "verdict":"remediated" JSON cannot bypass the release gate when regressions exist.
+fn dm_normalize_verdict(claimed: str, intro: u64, fixed: u64, persisted: u64, score: u64) -> (str, str) {
+    let cl = std.text.ascii_lower_str(claimed.trim().clone())
+    if intro > 0u64 || score > 0u64 || cl == "regressed" || cl == "mixed" {
+        let v = if fixed > 0u64 || cl == "mixed" { "mixed" } else { "regressed" }
+        return (v, "regressed")
+    }
+    if fixed > 0u64 || cl == "remediated" || cl == "improved" {
+        let v = if persisted == 0u64 || cl == "remediated" { "remediated" } else { "improved" }
+        return (v, "improved")
+    }
+    let v = if persisted == 0u64 { "clear" } else { "unchanged" }
+    (v, "clear")
+}
+
+fn dm_flow_highlights(root: std.json.Cursor, arr_name: str, is_taint: bool) -> (u64, u64, u64, Vec<str>) {
+    let c_intro: u64 = 0u64
+    let c_fixed: u64 = 0u64
+    let c_pers: u64 = 0u64
+    let hl_intro: Vec<str> = []
+    let hl_fixed: Vec<str> = []
+    match dm_opt(root, arr_name) {
+        .Some(ac) => {
+            let cur = ac
+            loop (i: u64 = 0u64) {
+                if i >= 2048u64 { break }
+                let el = match j_next_elem(mut cur) { .Some(x) => x, .None => break }
+                let st = std.text.ascii_lower_str(dm_str(el, "state"))
+                let txt = if is_taint {
+                    let rid = dm_pick(dm_str(el, "rule_id"), "TAINT")
+                    let sink = dm_str(el, "sink")
+                    let src = dm_str(el, "source")
+                    let fn_name = dm_pick(dm_str(el, "func_after"), dm_str(el, "func_before"))
+                    if fn_name.len() > 0u64 { "${rid} ${fn_name}: ${src} -> ${sink}" } else { "${rid}: ${src} -> ${sink}" }
+                } else {
+                    let rid = dm_str(el, "rule_id")
+                    let lbl = dm_str(el, "label")
+                    if lbl.len() > 0u64 { lbl } else { rid }
+                }
+                if st == "introduced" {
+                    c_intro += 1u64
+                    if hl_intro.len() < 2u64 { hl_intro.push("+ ${dm_trunc(txt, 58u64)}") }
+                } else if st == "fixed" {
+                    c_fixed += 1u64
+                    if hl_fixed.len() < 1u64 { hl_fixed.push("- ${dm_trunc(txt, 58u64)}") }
+                } else {
+                    c_pers += 1u64
+                }
+                continue(i + 1u64)
+            }
+        }
+        .None => {}
+    }
+    let hl: Vec<str> = []
+    for h in hl_intro { hl.push(h.clone()) }
+    for h in hl_fixed { if hl.len() < 3u64 { hl.push(h.clone()) } }
+    (c_intro, c_fixed, c_pers, hl)
+}
+
+fn dm_parse_entry(raw: [u8], source_name: str) -> Result<DomainDiffEntry, str> {
+    if raw.len() == 0u64 { return .Err("empty JSON input: $source_name") }
+    if raw.len() > MAX_INGEST_BYTES { return .Err("JSON input exceeds 16 MiB limit: $source_name") }
+    let root = std.json.Cursor.new(raw)
+    let k_opt: Option<std.json.Kind> = try { .Some(root.kind()?) } catch { std.json.Bad { .. } => .None }
+    match k_opt { .Some(.Object) => {}, _ => return .Err("expected JSON object: $source_name") }
+    let _chk = try { root.opt_field("__bhunt_dm_chk__")? } catch { std.json.Bad { .. } => return .Err("malformed JSON object: $source_name") }
+
+    let digest = sha256_hex(raw)
+    let schema = dm_str(root, "schema")
+
+    // 1. bloodray-taint-diff/v1
+    if schema == "bloodray-taint-diff/v1" {
+        let counted = dm_flow_highlights(root, "flows", true)
+        let r_intro = dm_u64(root, "introduced_count")
+        let r_fixed = dm_u64(root, "fixed_count")
+        let r_pers = dm_u64(root, "persisted_count")
+        let intro = if r_intro > counted.0 { r_intro } else { counted.0 }
+        let fixed = if r_fixed > counted.1 { r_fixed } else { counted.1 }
+        let pers = if r_pers > counted.2 { r_pers } else { counted.2 }
+        let score = dm_clamp_score(dm_u64(root, "regression_score"))
+        if intro > 0u64 && score == 0u64 { score = dm_clamp_score(intro * 200u64) }
+        let norm = dm_normalize_verdict(dm_str(root, "verdict"), intro, fixed, pers, score)
+        let sa = dm_u64(root, "funcs_swept_a")
+        let sb = dm_u64(root, "funcs_swept_b")
+        let extra = if sa > 0u64 || sb > 0u64 { "swept ${sa}->${sb} fn" } else { "" }
+        return .Ok(DomainDiffEntry {
+            domain: "binary-taint", label: "Binary Taint", tool: "bloodray",
+            schema: schema, source_file: source_name.clone(),
+            base_ref: dm_str(root, "path_a"), head_ref: dm_str(root, "path_b"),
+            sha256: digest, present: true, verdict: norm.0, gate_state: norm.1,
+            regression_score: score, introduced_count: intro, fixed_count: fixed, persisted_count: pers,
+            extra_metric: extra, highlights: counted.3
+        })
+    }
+
+    // 2. blood-sbom diff JSON (diff --format json)
+    if dm_opt(root, "widened_caps").is_some() && dm_opt(root, "new_ffi").is_some() && dm_opt(root, "net_new_caps_count").is_some() {
+        let net_caps = dm_u64(root, "net_new_caps_count")
+        let widened = dm_str_vec(root, "widened_caps", 64u64)
+        let narrowed = dm_str_vec(root, "narrowed_caps", 64u64)
+        let new_ffi = dm_str_vec(root, "new_ffi", 64u64)
+        let new_unaud = dm_str_vec(root, "new_unaudited", 64u64)
+        let new_bin = dm_str_vec(root, "new_binary_imports", 64u64)
+        let new_hi = dm_str_vec(root, "new_high_findings", 64u64)
+        let rem_deps = dm_str_vec(root, "removed_deps", 64u64)
+        let intro = widened.len() + new_ffi.len() + new_unaud.len() + new_bin.len() + new_hi.len()
+        if net_caps > intro { intro = net_caps }
+        let fixed = narrowed.len() + rem_deps.len()
+        let raw_score = widened.len() * 200u64 + new_ffi.len() * 200u64 + new_unaud.len() * 180u64 + new_hi.len() * 150u64 + new_bin.len() * 80u64
+        let score = dm_clamp_score(if raw_score == 0u64 && net_caps > 0u64 { net_caps * 200u64 } else { raw_score })
+        let hl: Vec<str> = []
+        if widened.len() > 0u64 { hl.push("+ cap: ${dm_trunc(widened[0], 52u64)}") }
+        if new_ffi.len() > 0u64 && hl.len() < 2u64 { hl.push("+ ffi: ${dm_trunc(new_ffi[0], 52u64)}") }
+        if new_unaud.len() > 0u64 && hl.len() < 2u64 { hl.push("+ crypto: ${dm_trunc(new_unaud[0], 49u64)}") }
+        if new_hi.len() > 0u64 && hl.len() < 2u64 { hl.push("+ high: ${dm_trunc(new_hi[0], 51u64)}") }
+        if new_bin.len() > 0u64 && hl.len() < 2u64 { hl.push("+ bin: ${dm_trunc(new_bin[0], 52u64)}") }
+        if narrowed.len() > 0u64 && hl.len() < 3u64 { hl.push("- cap: ${dm_trunc(narrowed[0], 52u64)}") }
+        let norm = dm_normalize_verdict("", intro, fixed, 0u64, score)
+        return .Ok(DomainDiffEntry {
+            domain: "supply-chain", label: "Supply Chain", tool: "blood-sbom",
+            schema: "blood-sbom-diff/v1", source_file: source_name.clone(),
+            base_ref: dm_str(root, "base"), head_ref: dm_str(root, "head"),
+            sha256: digest, present: true, verdict: norm.0, gate_state: norm.1,
+            regression_score: score, introduced_count: intro, fixed_count: fixed, persisted_count: 0u64,
+            extra_metric: "caps +${net_caps} ffi +${new_ffi.len()}", highlights: hl
+        })
+    }
+
+    // 3. blood-evtx-diff/v1
+    if schema == "blood-evtx-diff/v1" {
+        let counted = dm_flow_highlights(root, "items", false)
+        let r_intro = dm_u64(root, "introduced_count")
+        let r_fixed = dm_u64(root, "fixed_count")
+        let r_pers = dm_u64(root, "persisted_count")
+        let intro = if r_intro > counted.0 { r_intro } else { counted.0 }
+        let fixed = if r_fixed > counted.1 { r_fixed } else { counted.1 }
+        let pers = if r_pers > counted.2 { r_pers } else { counted.2 }
+        let score = dm_clamp_score(dm_u64(root, "regression_score"))
+        if intro > 0u64 && score == 0u64 { score = dm_clamp_score(intro * 150u64) }
+        let norm = dm_normalize_verdict(dm_str(root, "verdict"), intro, fixed, pers, score)
+        return .Ok(DomainDiffEntry {
+            domain: "endpoint-evtx", label: "Endpoint EVTX", tool: "blood-evtx",
+            schema: schema, source_file: source_name.clone(),
+            base_ref: dm_str(root, "base"), head_ref: dm_str(root, "head"),
+            sha256: digest, present: true, verdict: norm.0, gate_state: norm.1,
+            regression_score: score, introduced_count: intro, fixed_count: fixed, persisted_count: pers,
+            extra_metric: "", highlights: counted.3
+        })
+    }
+
+    // 4. blood-pcap-diff/v1
+    if schema == "blood-pcap-diff/v1" {
+        let counted = dm_flow_highlights(root, "items", false)
+        let r_intro = dm_u64(root, "introduced_count")
+        let r_fixed = dm_u64(root, "fixed_count")
+        let r_pers = dm_u64(root, "persisted_count")
+        let new_ja4 = dm_u64(root, "new_ja4_count")
+        let intro = if r_intro > counted.0 { r_intro } else { counted.0 }
+        let fixed = if r_fixed > counted.1 { r_fixed } else { counted.1 }
+        let pers = if r_pers > counted.2 { r_pers } else { counted.2 }
+        let score = dm_clamp_score(dm_u64(root, "regression_score"))
+        if intro > 0u64 && score == 0u64 { score = dm_clamp_score(intro * 150u64) }
+        let norm = dm_normalize_verdict(dm_str(root, "verdict"), intro, fixed, pers, score)
+        return .Ok(DomainDiffEntry {
+            domain: "network-pcap", label: "Network PCAP", tool: "blood-pcap",
+            schema: schema, source_file: source_name.clone(),
+            base_ref: dm_str(root, "base"), head_ref: dm_str(root, "head"),
+            sha256: digest, present: true, verdict: norm.0, gate_state: norm.1,
+            regression_score: score, introduced_count: intro, fixed_count: fixed, persisted_count: pers,
+            extra_metric: "JA4 +${new_ja4}", highlights: counted.3
+        })
+    }
+
+    // 5. blood-yara-diff/v1
+    if schema == "blood-yara-diff/v1" {
+        let counted = dm_flow_highlights(root, "items", false)
+        let r_intro = dm_u64(root, "introduced_count")
+        let r_fixed = dm_u64(root, "fixed_count")
+        let r_pers = dm_u64(root, "persisted_count")
+        let rwx = dm_u64_pair(root, "rwx_delta")
+        let hi_ent = dm_u64_pair(root, "high_entropy_delta")
+        let intro = if r_intro > counted.0 { r_intro } else { counted.0 }
+        let fixed = if r_fixed > counted.1 { r_fixed } else { counted.1 }
+        let pers = if r_pers > counted.2 { r_pers } else { counted.2 }
+        let rwx_reg = rwx.0 && rwx.2 > rwx.1
+        let ent_reg = hi_ent.0 && hi_ent.2 > hi_ent.1
+        let score = dm_clamp_score(dm_u64(root, "regression_score"))
+        if (intro > 0u64 || rwx_reg || ent_reg) && score == 0u64 {
+            let synth = intro * 150u64 + (if rwx_reg { 300u64 } else { 0u64 }) + (if ent_reg { 150u64 } else { 0u64 })
+            score = dm_clamp_score(synth)
+        }
+        let eff_intro = if intro == 0u64 && (rwx_reg || ent_reg) { 1u64 } else { intro }
+        let norm = dm_normalize_verdict(dm_str(root, "verdict"), eff_intro, fixed, pers, score)
+        let extra = if rwx.0 && hi_ent.0 {
+            "RWX ${rwx.1}->${rwx.2} ENT ${hi_ent.1}->${hi_ent.2}"
+        } else if rwx.0 {
+            "RWX ${rwx.1}->${rwx.2}"
+        } else { "" }
+        return .Ok(DomainDiffEntry {
+            domain: "malware-yara", label: "Malware YARA", tool: "blood-yara",
+            schema: schema, source_file: source_name.clone(),
+            base_ref: dm_str(root, "base"), head_ref: dm_str(root, "head"),
+            sha256: digest, present: true, verdict: norm.0, gate_state: norm.1,
+            regression_score: score, introduced_count: eff_intro, fixed_count: fixed, persisted_count: pers,
+            extra_metric: extra, highlights: counted.3
+        })
+    }
+
+    // 6. Optional blood-hunt-graph-diff/v1 summary lane
+    if schema == "blood-hunt-graph-diff/v1" {
+        let intro: u64 = 0u64
+        let fixed: u64 = 0u64
+        let pers: u64 = 0u64
+        let kc_status = ""
+        let b_hops: u64 = 0u64
+        let c_hops: u64 = 0u64
+        match dm_opt(root, "summary") {
+            .Some(sc) => {
+                intro = dm_u64(sc, "nodes_added") + dm_u64(sc, "edges_added")
+                fixed = dm_u64(sc, "nodes_removed") + dm_u64(sc, "edges_removed")
+                pers = dm_u64(sc, "nodes_persisted") + dm_u64(sc, "edges_persisted")
+            }
+            .None => {}
+        }
+        match dm_opt(root, "kill_chain") {
+            .Some(kc) => {
+                kc_status = dm_str(kc, "status")
+                b_hops = dm_u64(kc, "baseline_hops")
+                c_hops = dm_u64(kc, "current_hops")
+            }
+            .None => {}
+        }
+        let score = dm_clamp_score(dm_u64(root, "regression_score"))
+        let norm = dm_normalize_verdict(dm_str(root, "verdict"), intro, fixed, pers, score)
+        let extra = if kc_status.len() > 0u64 { "chain ${kc_status} (${b_hops}->${c_hops})" } else { "" }
+        let hl: Vec<str> = []
+        if intro > 0u64 { hl.push("+ ${intro} graph node(s)/edge(s)") }
+        if fixed > 0u64 { hl.push("- ${fixed} graph node(s)/edge(s)") }
+        return .Ok(DomainDiffEntry {
+            domain: "attack-graph", label: "Attack Graph", tool: "blood-hunt",
+            schema: schema, source_file: source_name.clone(),
+            base_ref: "", head_ref: "",
+            sha256: digest, present: true, verdict: norm.0, gate_state: norm.1,
+            regression_score: score, introduced_count: intro, fixed_count: fixed, persisted_count: pers,
+            extra_metric: extra, highlights: hl
+        })
+    }
+
+    .Err("unrecognized differential schema '$schema' in $source_name")
+}
+
+fn dm_slot_index(domain: str) -> i64 {
+    match domain {
+        "binary-taint" => 0i64
+        "supply-chain" => 1i64
+        "endpoint-evtx" => 2i64
+        "network-pcap" => 3i64
+        "malware-yara" => 4i64
+        _ => -1i64
+    }
+}
+
+fn dm_merge_entry(old: DomainDiffEntry, inc: DomainDiffEntry) -> DomainDiffEntry {
+    if !old.present { return inc.clone() }
+    let score = if inc.regression_score > old.regression_score { inc.regression_score } else { old.regression_score }
+    let intro = old.introduced_count + inc.introduced_count
+    let fixed = old.fixed_count + inc.fixed_count
+    let pers = old.persisted_count + inc.persisted_count
+    let claimed = if inc.gate_state == "regressed" || old.gate_state == "regressed" {
+        if fixed > 0u64 { "mixed" } else { "regressed" }
+    } else if inc.gate_state == "improved" || old.gate_state == "improved" {
+        "improved"
+    } else {
+        "unchanged"
+    }
+    let norm = dm_normalize_verdict(claimed, intro, fixed, pers, score)
+    let hl: Vec<str> = []
+    for h in old.highlights { if hl.len() < 3u64 { hl.push(h.clone()) } }
+    for h in inc.highlights { if hl.len() < 3u64 { hl.push(h.clone()) } }
+    let h_pair = sha256_str_hex("${old.sha256}|${inc.sha256}")
+    DomainDiffEntry {
+        domain: old.domain.clone(), label: old.label.clone(), tool: old.tool.clone(),
+        schema: dm_pick(old.schema, inc.schema),
+        source_file: "${old.source_file},${inc.source_file}",
+        base_ref: dm_pick(old.base_ref, inc.base_ref),
+        head_ref: dm_pick(old.head_ref, inc.head_ref),
+        sha256: h_pair, present: true, verdict: norm.0, gate_state: norm.1,
+        regression_score: score, introduced_count: intro, fixed_count: fixed, persisted_count: pers,
+        extra_metric: dm_pick(inc.extra_metric, old.extra_metric), highlights: hl
+    }
+}
+
+pub fn build_diff_matrix(entries: Vec<DomainDiffEntry>, warnings: Vec<str>, require_all: bool) -> DiffMatrixReport {
+    let slots: Vec<DomainDiffEntry> = []
+    for i in 0u64..5u64 {
+        let sl = dm_core_slot(i)
+        slots.push(dm_empty_entry(sl.0, sl.1, sl.2))
+    }
+    let extras: Vec<DomainDiffEntry> = []
+    let has_ag = false
+    let ag_entry = dm_empty_entry("attack-graph", "Attack Graph", "blood-hunt")
+    for e in entries {
+        let idx = dm_slot_index(e.domain)
+        if idx >= 0i64 {
+            let ui = idx.to_u64()
+            slots[ui] = dm_merge_entry(slots[ui].clone(), e)
+        } else if e.domain == "attack-graph" {
+            ag_entry = dm_merge_entry(ag_entry, e)
+            has_ag = true
+        } else {
+            extras.push(e.clone())
+        }
+    }
+    if has_ag { extras.push(ag_entry) }
+
+    let missing: Vec<str> = []
+    let d_rep: u64 = 0u64
+    let d_reg: u64 = 0u64
+    let d_imp: u64 = 0u64
+    let d_clr: u64 = 0u64
+    let t_intro: u64 = 0u64
+    let t_fixed: u64 = 0u64
+    let t_pers: u64 = 0u64
+    let max_sc: u64 = 0u64
+    let sum_sc: u64 = 0u64
+    let cust_lines: Vec<str> = []
+
+    for sl in slots {
+        if !sl.present {
+            missing.push(sl.domain.clone())
+            continue
+        }
+        d_rep += 1u64
+        if sl.gate_state == "regressed" { d_reg += 1u64 }
+        else if sl.gate_state == "improved" { d_imp += 1u64 }
+        else { d_clr += 1u64 }
+        t_intro += sl.introduced_count
+        t_fixed += sl.fixed_count
+        t_pers += sl.persisted_count
+        if sl.regression_score > max_sc { max_sc = sl.regression_score }
+        sum_sc += sl.regression_score
+        cust_lines.push("${sl.domain}:${sl.sha256}")
+    }
+
+    let extra_reg = false
+    for ex in extras {
+        if ex.gate_state == "regressed" { extra_reg = true }
+        if ex.regression_score > max_sc { max_sc = ex.regression_score }
+        sum_sc += ex.regression_score
+        t_intro += ex.introduced_count
+        t_fixed += ex.fixed_count
+        t_pers += ex.persisted_count
+        cust_lines.push("${ex.domain}:${ex.sha256}")
+    }
+
+    let composite = dm_clamp_score(sum_sc)
+    let cov = if missing.len() == 0u64 { "full" } else { "partial" }
+    let blocked = d_reg > 0u64 || extra_reg || (require_all && missing.len() > 0u64)
+    let gate = if blocked { "BLOCK" } else { "PASS" }
+    let bundle_sha = if cust_lines.len() > 0u64 {
+        sha256_str_hex(std.text.join(cust_lines, "\n"))
+    } else { "" }
+
+    DiffMatrixReport {
+        domains: slots
+        extra_domains: extras
+        missing_domains: missing.clone()
+        domains_reported: d_rep
+        domains_missing: missing.len()
+        domains_regressed: d_reg
+        domains_improved: d_imp
+        domains_clear: d_clr
+        total_introduced: t_intro
+        total_fixed: t_fixed
+        total_persisted: t_pers
+        max_score: max_sc
+        composite_score: composite
+        coverage: cov
+        require_all: require_all
+        gate_verdict: gate
+        bundle_sha256: bundle_sha
+        warnings: warnings.clone()
+    }
+}
+
+pub fn dm_bundle_bytes(raw: [u8], require_all: bool) -> (Vec<DomainDiffEntry>, Vec<str>) {
+    let entries: Vec<DomainDiffEntry> = []
+    let warnings: Vec<str> = []
+    let start: u64 = 0u64
+    let idx: u64 = 0u64
+    for i in 0u64..raw.len() {
+        if raw[i] == 0x1Eu8 {
+            if i > start {
+                idx += 1u64
+                match dm_parse_entry(raw[start..i], "diff-${idx}.json") {
+                    .Ok(e) => entries.push(e)
+                    .Err(msg) => warnings.push(msg)
+                }
+            }
+            start = i + 1u64
+        }
+    }
+    if start < raw.len() {
+        idx += 1u64
+        match dm_parse_entry(raw[start..raw.len()], "diff-${idx}.json") {
+            .Ok(e) => entries.push(e)
+            .Err(msg) => warnings.push(msg)
+        }
+    }
+    let _ = require_all
+    (entries, warnings)
+}
+
+pub fn emit_diff_matrix_json(m: DiffMatrixReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("{\"schema\":\"blood-hunt-diff-matrix/v1\",\"version\":")
+    push_json_str(mut out, VERSION)
+    out.push_str(",\"gate_verdict\":")
+    push_json_str(mut out, m.gate_verdict)
+    out.push_str(",\"coverage\":")
+    push_json_str(mut out, m.coverage)
+    out.push_str(",\"require_all\":${m.require_all},\"domains_reported\":${m.domains_reported},\"domains_missing\":${m.domains_missing},\"domains_regressed\":${m.domains_regressed},\"domains_improved\":${m.domains_improved},\"domains_clear\":${m.domains_clear},\"total_introduced\":${m.total_introduced},\"total_fixed\":${m.total_fixed},\"total_persisted\":${m.total_persisted},\"max_score\":${m.max_score},\"composite_score\":${m.composite_score},\"bundle_sha256\":")
+    push_json_str(mut out, m.bundle_sha256)
+    out.push_str(",\"missing_domains\":[")
+    for i in 0u64..m.missing_domains.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        push_json_str(mut out, m.missing_domains[i])
+    }
+    out.push_str("],\"domains\":[")
+    for i in 0u64..m.domains.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        dm_push_entry_json(mut out, m.domains[i])
+    }
+    out.push_str("],\"extra_domains\":[")
+    for i in 0u64..m.extra_domains.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        dm_push_entry_json(mut out, m.extra_domains[i])
+    }
+    out.push_str("],\"warnings\":[")
+    for i in 0u64..m.warnings.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        push_json_str(mut out, m.warnings[i])
+    }
+    out.push_str("]}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn dm_push_entry_json(mut out: std.bytes.Bytes, e: DomainDiffEntry) {
+    out.push_str("{\"domain\":")
+    push_json_str(mut out, e.domain)
+    out.push_str(",\"label\":")
+    push_json_str(mut out, e.label)
+    out.push_str(",\"tool\":")
+    push_json_str(mut out, e.tool)
+    out.push_str(",\"schema\":")
+    push_json_str(mut out, e.schema)
+    out.push_str(",\"source_file\":")
+    push_json_str(mut out, e.source_file)
+    out.push_str(",\"base\":")
+    push_json_str(mut out, e.base_ref)
+    out.push_str(",\"head\":")
+    push_json_str(mut out, e.head_ref)
+    out.push_str(",\"present\":${e.present},\"verdict\":")
+    push_json_str(mut out, e.verdict)
+    out.push_str(",\"gate_state\":")
+    push_json_str(mut out, e.gate_state)
+    out.push_str(",\"regression_score\":${e.regression_score},\"introduced_count\":${e.introduced_count},\"fixed_count\":${e.fixed_count},\"persisted_count\":${e.persisted_count},\"extra_metric\":")
+    push_json_str(mut out, e.extra_metric)
+    out.push_str(",\"sha256\":")
+    push_json_str(mut out, e.sha256)
+    out.push_str(",\"highlights\":[")
+    for i in 0u64..e.highlights.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        push_json_str(mut out, e.highlights[i])
+    }
+    out.push_str("]}")
+}
+
+pub fn emit_diff_matrix_summary(m: DiffMatrixReport) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("blood-hunt diff-matrix v${VERSION} | GATE=${m.gate_verdict} | coverage=${m.domains_reported}/5 (${m.coverage}) | composite=${m.composite_score}/1000 (max=${m.max_score})\n")
+    out.push_str("Totals: +${m.total_introduced} introduced, -${m.total_fixed} fixed, =${m.total_persisted} persisted | regressed=${m.domains_regressed} improved=${m.domains_improved} clear=${m.domains_clear} missing=${m.domains_missing}\n")
+    for d in m.domains {
+        let ex = if d.extra_metric.len() > 0u64 { " [${d.extra_metric}]" } else { "" }
+        out.push_str("  - ${d.label} (${d.tool}): verdict=${d.verdict} score=${d.regression_score}/1000 +${d.introduced_count} -${d.fixed_count} =${d.persisted_count}${ex}\n")
+    }
+    for d in m.extra_domains {
+        let ex = if d.extra_metric.len() > 0u64 { " [${d.extra_metric}]" } else { "" }
+        out.push_str("  - ${d.label} (${d.tool}): verdict=${d.verdict} score=${d.regression_score}/1000 +${d.introduced_count} -${d.fixed_count} =${d.persisted_count}${ex}\n")
+    }
+    if m.bundle_sha256.len() > 0u64 {
+        out.push_str("Matrix SHA-256 (integrity digest): ${m.bundle_sha256}\n")
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn emit_diff_matrix_md(m: DiffMatrixReport) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("## 5-Domain Security Gate Matrix — **`${m.gate_verdict}`** (`${m.domains_reported}/5` domains, composite `${m.composite_score}/1000`)\n\n")
+    out.push_str("| Domain | Tool | Verdict | Score | +Intro | -Fixed | =Persisted | Telemetry |\n")
+    out.push_str("| --- | --- | --- | ---: | ---: | ---: | ---: | --- |\n")
+    for d in m.domains {
+        let tel = if d.extra_metric.len() > 0u64 { d.extra_metric } else { "-" }
+        out.push_str("| ${d.label} | `${d.tool}` | `${d.verdict}` | ${d.regression_score} | ${d.introduced_count} | ${d.fixed_count} | ${d.persisted_count} | ${tel} |\n")
+    }
+    for d in m.extra_domains {
+        let tel = if d.extra_metric.len() > 0u64 { d.extra_metric } else { "-" }
+        out.push_str("| ${d.label} | `${d.tool}` | `${d.verdict}` | ${d.regression_score} | ${d.introduced_count} | ${d.fixed_count} | ${d.persisted_count} | ${tel} |\n")
+    }
+    if m.bundle_sha256.len() > 0u64 {
+        out.push_str("\n- **Matrix SHA-256 (integrity digest):** `${m.bundle_sha256}`\n")
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn dm_card_colors(gate_state: str) -> (str, str, str) {
+    match gate_state {
+        "regressed" => ("#ff7b72", "#2d1215", "#f85149")
+        "improved" => ("#3fb950", "#0f2417", "#238636")
+        "clear" => ("#58a6ff", "#102033", "#1f6feb")
+        _ => ("#8b949e", "#161b22", "#30363d")
+    }
+}
+
+fn dm_push_card(mut out: std.bytes.Bytes, x: u64, y: u64, w: u64, h: u64, d: DomainDiffEntry) {
+    let cols = dm_card_colors(d.gate_state)
+    let fg = cols.0
+    let bg = cols.1
+    let bd = cols.2
+    let dash = if d.present { "" } else { " stroke-dasharray=\"5,4\"" }
+    out.push_str("<g data-domain=\"${html_escape(d.domain)}\" data-state=\"${html_escape(d.gate_state)}\">")
+    out.push_str("<rect x=\"${x}\" y=\"${y}\" width=\"${w}\" height=\"${h}\" rx=\"8\" fill=\"${bg}\" stroke=\"${bd}\" stroke-width=\"1.5\"${dash}/>")
+    out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 21u64}\" fill=\"#e6edf3\" font-size=\"12\" font-weight=\"700\" font-family=\"ui-monospace,monospace\">${html_escape(d.label)}</text>")
+    out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 36u64}\" fill=\"#8b949e\" font-size=\"10\" font-family=\"ui-monospace,monospace\">${html_escape(d.tool)}</text>")
+    let pill_w: u64 = 78u64
+    let px = x + w - pill_w - 10u64
+    out.push_str("<rect x=\"${px}\" y=\"${y + 10u64}\" width=\"${pill_w}\" height=\"18\" rx=\"9\" fill=\"#0d1117\" stroke=\"${bd}\"/>")
+    out.push_str("<text x=\"${px + pill_w / 2u64}\" y=\"${y + 22u64}\" fill=\"${fg}\" font-size=\"9.5\" font-weight=\"700\" text-anchor=\"middle\" font-family=\"ui-monospace,monospace\">${html_escape(std.text.ascii_upper_str(d.verdict))}</text>")
+    if !d.present {
+        out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 72u64}\" fill=\"#8b949e\" font-size=\"10.5\" font-family=\"ui-monospace,monospace\">No diff supplied</text>")
+        out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 90u64}\" fill=\"#6e7681\" font-size=\"9.5\" font-family=\"ui-monospace,monospace\">Run ${html_escape(d.tool)} diff</text>")
+        out.push_str("</g>")
+        return
+    }
+    let bar_w = w - 24u64
+    let fill_w = (d.regression_score * bar_w) / 1000u64
+    out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 58u64}\" fill=\"${fg}\" font-size=\"18\" font-weight=\"700\" font-family=\"ui-monospace,monospace\">${d.regression_score}<tspan fill=\"#8b949e\" font-size=\"10\">/1000</tspan></text>")
+    out.push_str("<rect x=\"${x + 12u64}\" y=\"${y + 66u64}\" width=\"${bar_w}\" height=\"7\" rx=\"3\" fill=\"#0d1117\" stroke=\"#30363d\"/>")
+    if fill_w > 0u64 {
+        out.push_str("<rect x=\"${x + 12u64}\" y=\"${y + 66u64}\" width=\"${fill_w}\" height=\"7\" rx=\"3\" fill=\"${bd}\"/>")
+    }
+    out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 90u64}\" fill=\"#ff7b72\" font-size=\"10\" font-family=\"ui-monospace,monospace\">+${d.introduced_count} intro</text>")
+    out.push_str("<text x=\"${x + 76u64}\" y=\"${y + 90u64}\" fill=\"#3fb950\" font-size=\"10\" font-family=\"ui-monospace,monospace\">-${d.fixed_count} fix</text>")
+    out.push_str("<text x=\"${x + 132u64}\" y=\"${y + 90u64}\" fill=\"#8b949e\" font-size=\"10\" font-family=\"ui-monospace,monospace\">=${d.persisted_count} keep</text>")
+    if d.extra_metric.len() > 0u64 {
+        out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 109u64}\" fill=\"#58a6ff\" font-size=\"9.5\" font-family=\"ui-monospace,monospace\">${html_escape(dm_trunc(d.extra_metric, 29u64))}</text>")
+    }
+    let hy = y + 127u64
+    for i in 0u64..d.highlights.len() {
+        if i >= 2u64 { break }
+        let ht = d.highlights[i]
+        let hc = if ht.starts_with("+") { "#ff7b72" } else { "#3fb950" }
+        out.push_str("<text x=\"${x + 12u64}\" y=\"${hy}\" fill=\"${hc}\" font-size=\"9\" font-family=\"ui-monospace,monospace\">${html_escape(dm_trunc(ht, 31u64))}</text>")
+        hy += 14u64
+    }
+    out.push_str("<text x=\"${x + 12u64}\" y=\"${y + h - 10u64}\" fill=\"#6e7681\" font-size=\"8.5\" font-family=\"ui-monospace,monospace\">sha256:${html_escape(dm_trunc(d.sha256, 16u64))}</text>")
+    out.push_str("</g>")
+}
+
+/// Renders an executive zero-script XSS-escaped 5-Domain Security Gate Matrix SVG (`caps: []`).
+pub fn emit_diff_matrix_svg(m: DiffMatrixReport) -> str {
+    let out = std.bytes.Bytes.with_capacity(6144u64)
+    let card_w: u64 = 204u64
+    let card_h: u64 = 176u64
+    let gap: u64 = 12u64
+    let svg_w: u64 = 20u64 + 5u64 * card_w + 4u64 * gap + 20u64
+    let extra_h: u64 = if m.extra_domains.len() > 0u64 { 56u64 * m.extra_domains.len() + 10u64 } else { 0u64 }
+    let svg_h: u64 = 96u64 + card_h + extra_h + 44u64
+    let gate_fg = if m.gate_verdict == "BLOCK" { "#ff7b72" } else { "#3fb950" }
+    let gate_bg = if m.gate_verdict == "BLOCK" { "#2d1215" } else { "#0f2417" }
+    let gate_bd = if m.gate_verdict == "BLOCK" { "#f85149" } else { "#238636" }
+
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${svg_w} ${svg_h}\" width=\"${svg_w}\" height=\"${svg_h}\" role=\"img\" aria-label=\"5-domain security gate matrix\" data-gate=\"${html_escape(m.gate_verdict)}\" style=\"background:#0d1117;border:1px solid #30363d;border-radius:10px\">")
+    out.push_str("<text x=\"20\" y=\"29\" fill=\"#e6edf3\" font-size=\"15\" font-weight=\"700\" font-family=\"ui-monospace,monospace\">blood-hunt v${VERSION} — 5-Domain Security Gate Matrix</text>")
+    out.push_str("<text x=\"20\" y=\"48\" fill=\"#8b949e\" font-size=\"10.5\" font-family=\"ui-monospace,monospace\">coverage=${m.domains_reported}/5 (${html_escape(m.coverage)}) | regressed=${m.domains_regressed} improved=${m.domains_improved} clear=${m.domains_clear} missing=${m.domains_missing} | +${m.total_introduced} intro -${m.total_fixed} fixed =${m.total_persisted} keep</text>")
+    let gx = svg_w - 156u64
+    out.push_str("<rect x=\"${gx}\" y=\"14\" width=\"136\" height=\"38\" rx=\"8\" fill=\"${gate_bg}\" stroke=\"${gate_bd}\" stroke-width=\"1.8\"/>")
+    out.push_str("<text x=\"${gx + 68u64}\" y=\"32\" fill=\"${gate_fg}\" font-size=\"14\" font-weight=\"700\" text-anchor=\"middle\" font-family=\"ui-monospace,monospace\">GATE: ${html_escape(m.gate_verdict)}</text>")
+    out.push_str("<text x=\"${gx + 68u64}\" y=\"45\" fill=\"#8b949e\" font-size=\"9\" text-anchor=\"middle\" font-family=\"ui-monospace,monospace\">score ${m.composite_score}/1000</text>")
+
+    let comp_w = svg_w - 40u64
+    let comp_fill = (m.composite_score * comp_w) / 1000u64
+    out.push_str("<rect x=\"20\" y=\"62\" width=\"${comp_w}\" height=\"10\" rx=\"5\" fill=\"#161b22\" stroke=\"#30363d\"/>")
+    if comp_fill > 0u64 {
+        out.push_str("<rect x=\"20\" y=\"62\" width=\"${comp_fill}\" height=\"10\" rx=\"5\" fill=\"${gate_bd}\"/>")
+    }
+
+    for i in 0u64..m.domains.len() {
+        let cx = 20u64 + i * (card_w + gap)
+        dm_push_card(mut out, cx, 84u64, card_w, card_h, m.domains[i])
+    }
+
+    let ey = 84u64 + card_h + 14u64
+    for d in m.extra_domains {
+        let cols = dm_card_colors(d.gate_state)
+        out.push_str("<g data-domain=\"${html_escape(d.domain)}\" data-state=\"${html_escape(d.gate_state)}\">")
+        out.push_str("<rect x=\"20\" y=\"${ey}\" width=\"${svg_w - 40u64}\" height=\"46\" rx=\"8\" fill=\"${cols.1}\" stroke=\"${cols.2}\" stroke-width=\"1.4\"/>")
+        out.push_str("<text x=\"34\" y=\"${ey + 20u64}\" fill=\"#e6edf3\" font-size=\"11.5\" font-weight=\"700\" font-family=\"ui-monospace,monospace\">${html_escape(d.label)} (${html_escape(d.tool)}) — ${html_escape(std.text.ascii_upper_str(d.verdict))} | score ${d.regression_score}/1000</text>")
+        out.push_str("<text x=\"34\" y=\"${ey + 36u64}\" fill=\"#8b949e\" font-size=\"10\" font-family=\"ui-monospace,monospace\">+${d.introduced_count} intro -${d.fixed_count} fixed =${d.persisted_count} keep | ${html_escape(d.extra_metric)} | sha256:${html_escape(dm_trunc(d.sha256, 16u64))}</text>")
+        out.push_str("</g>")
+        ey += 56u64
+    }
+
+    let fy = svg_h - 16u64
+    let sha_txt = if m.bundle_sha256.len() > 0u64 { m.bundle_sha256 } else { "none" }
+    out.push_str("<text x=\"20\" y=\"${fy}\" fill=\"#6e7681\" font-size=\"9.5\" font-family=\"ui-monospace,monospace\">Custody SHA-256 (integrity digest): ${html_escape(sha_txt)} | zero-script offline SVG (caps: [] core)</text>")
+    out.push_str("</svg>")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn render_diff_matrix(m: DiffMatrixReport, fmt: str) -> Result<str, str> {
+    match std.text.ascii_lower_str(fmt.trim().clone()) {
+        "json" => .Ok(emit_diff_matrix_json(m))
+        "svg" => .Ok(emit_diff_matrix_svg(m))
+        "md" => .Ok(emit_diff_matrix_md(m))
+        "markdown" => .Ok(emit_diff_matrix_md(m))
+        "summary" => .Ok(emit_diff_matrix_summary(m))
+        "text" => .Ok(emit_diff_matrix_summary(m))
+        _ => .Err("unsupported diff-matrix format '$fmt' (expected summary|json|md|svg)")
+    }
+}
+
+pub fn diff_matrix_bundle_bytes(raw: [u8], fmt: str) -> Result<str, str> {
+    let f_low = std.text.ascii_lower_str(fmt.trim().clone())
+    let req_all = false
+    let base_fmt = f_low.clone()
+    if f_low.ends_with("-strict") {
+        req_all = true
+        base_fmt = std.text.from_utf8_lossy(std.bytes.of_str(f_low)[0u64..(f_low.len() - 7u64)])
+    }
+    let parsed = dm_bundle_bytes(raw, req_all)
+    let m = build_diff_matrix(parsed.0, parsed.1, req_all)
+    render_diff_matrix(m, base_fmt)
+}

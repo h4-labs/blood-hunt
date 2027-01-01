@@ -5,12 +5,12 @@ Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain co
 - **Core isolation:** `core/` and `wasm/` declare `deps: []`, `caps: []`, `test_caps: []`.
 - **Minimal CLI & MCP authority:** `cli/` declares `caps: [.Fs, .Stdio, .Env]`. Zero `.Net`, zero `.Process`, zero `allow_ffi` (verified by `9/9` compile-time `service_wiring` leak controls).
 - **Zero-import WASM32 Incident Studio:** [Live offline workbench](https://h4-labs.github.io/blood-hunt/) (`0` host imports, strict CSP, zero external requests) — includes a **one-click 6-tool Demo Incident Case**, interactive clickable **SVG Kill-Chain Attack Graph** (`Tools -> Correlated Chains -> Entities`), **Entity Swimlane Timeline**, **Chain-of-Custody SHA-256 Manifest**, Global vs Entity-Scoped toggle, and direct offline **HTML Dossier** download.
-- **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v2.0.0` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier, Attack Graph JSON (`attack-graph`), ATT&CK Navigator v4.5 layer & tactics/blast-radius JSON outputs, JUnit XML (`--format junit`), `--exclude-rule` / `--baseline` delta gating, and `--fail-on` CI gating.
-- **Verification (`v2.1.0`):** `blood check --all-errors` (`blood 0.0.30`), `blood lint --json` (`0/0/0` errors/warnings/advice), `24/24` tests (incl. iterative Tarjan vs naive cut oracle and `GraphDiff` conservation/antisymmetry `std.Tape` property tests), `10/10` formal state-machine models with mutant proofs, `22/22` streaming stdio MCP `2026-07-28` checks (`12` tools incl. `hunt_diff`, live reply before EOF + Attack Graph JSON/SVG + JUnit XML), reproducible dual `wasm32-unknown-unknown --emit cdylib --release` build (`804,163 B`, `0` host imports, SHA-256 `57836558b99fc6e514de8f9888ff7fbcaedea3fc45537fd81fb13eb7692a3352`), and `7/7` Node.js `wasm32` runtime tests (incl. `bhunt_diff`).
+- **Reusable GitHub Action:** drop-in `uses: h4-labs/blood-hunt@v2.4.0` (`action.yml`) with SHA-256 verified binary download, Markdown Step Summary, optional standalone HTML dossier, Attack Graph JSON (`attack-graph`), ATT&CK Navigator v4.5 layer & tactics/blast-radius JSON outputs, JUnit XML (`--format junit`), `--exclude-rule` / `--baseline` delta gating, and `--fail-on` CI gating.
+- **Verification (`v2.4.0`):** `blood check --all-errors` (`blood 0.0.30`), `blood lint --json` (`0/0/0` errors/warnings/advice), `28/28` tests (incl. iterative Tarjan vs naive cut oracle, `GraphDiff` conservation/antisymmetry, and `diff-matrix` conservation/monotonicity `std.Tape` property tests), `11/11` formal state-machine models with mutant proofs, `26/26` streaming stdio MCP `2026-07-28` checks (`13` tools incl. `hunt_diff` & `hunt_diff_matrix`, live reply before EOF + Attack Graph JSON/SVG + Gate Matrix JSON/SVG + JUnit XML), reproducible dual `wasm32-unknown-unknown --emit cdylib --release` build (`982,075 B`, `0` host imports, SHA-256 `79f408b4d5549aa8aacd2ae972bba8ead3f1605326f476c7927fd4274ba8659f`), `8/8` Node.js `wasm32` runtime tests (incl. `bhunt_diff` & `bhunt_diff_matrix`), and live 5-tool E2E gate proof (`bloodray v9.2.1`, `blood-sbom v1.9.0`, `blood-evtx v0.13.0`, `blood-pcap v0.13.0`, `blood-yara v0.12.0`).
 
 > **Note:** Chain-of-custody SHA-256 digests use pre-alpha Blood `std.crypto.sha256` for provenance and change detection, not cryptographic compliance certification.
 
-## Correlation Rules (`HUNT-CORR-001..030`)
+## Correlation Rules (`HUNT-CORR-001..034`)
 
 - `HUNT-CORR-001` — Execution + Network C2 Beaconing Chain (`Critical`)
 - `HUNT-CORR-002` — Credential Theft + Cleartext Exposure / Exfiltration (`Critical`)
@@ -42,6 +42,10 @@ Zero-authority cross-domain DFIR, binary-analysis, AI-agent, and supply-chain co
 - `HUNT-CORR-028` — Exposed Elasticsearch / Cleartext K8s API + Binary Hijack or Secret Compromise (`Critical`)
 - `HUNT-CORR-029` — ADCS / Kerberos Abuse + Encrypted/DGA DNS Egress (`Critical`)
 - `HUNT-CORR-030` — Supply-Chain FFI / Install-Hook + RWX or In-Memory Execution (`Critical`)
+- `HUNT-CORR-031` — Differential Taint Regression Coupled With Supply-Chain Expansion (`Critical`)
+- `HUNT-CORR-032` — Differential Taint or SBOM Regression + Runtime Execution Signal (`Critical`)
+- `HUNT-CORR-033` — Differential Endpoint/EVTX + Binary/YARA RWX or Packing Regression (`Critical`)
+- `HUNT-CORR-034` — Differential Network/JA4S + Endpoint/Malware Regression (`Critical`)
 
 ## Supported Inputs
 
@@ -60,6 +64,7 @@ blood-hunt correlate evtx.json pcap.json yara.json --scope entity --format attac
 blood-hunt correlate evtx.json pcap.json yara.json --scope entity --format attack-graph-svg > attack-graph.svg
 blood-hunt diff baseline-attack-graph.json current-attack-graph.json --format svg > attack-graph-diff.svg
 blood-hunt diff baseline-report.json current-report.json --format md --fail-on-regression
+blood-hunt diff-matrix taint-diff.json sbom-diff.json evtx-diff.json pcap-diff.json yara-diff.json --format svg --require-all --fail-on-regression > gate-matrix.svg
 blood-hunt correlate sbom.sarif evtx.json yara.json --exclude-rule BYARA-052 --baseline prev.json --fail-on critical --format summary
 blood-hunt correlate evtx.json pcap.json --exclude-tool blood-pcap --fail-on critical --format summary
 blood-hunt correlate sbom.sarif evtx.json pcap.json yara.json --tag kill-chain --format mermaid
@@ -72,7 +77,7 @@ blood-hunt mcp
 ## GitHub Action
 
 ```yaml
-- uses: h4-labs/blood-hunt@v2.0.0
+- uses: h4-labs/blood-hunt@v2.4.0
   with:
     paths: "sbom.sarif evtx.json pcap.json yara.json"
     scope: entity
@@ -85,9 +90,9 @@ blood-hunt mcp
     fail-on: critical
 ```
 
-## Read-Only MCP Server (`2026-07-28`, 12 tools)
+## Read-Only MCP Server (`2026-07-28`, 13 tools)
 
-`hunt_correlate`, `hunt_ingest_summary`, `hunt_custody`, `hunt_navigator`, `hunt_tactics`, `hunt_attack_graph`, `hunt_diff`, `hunt_rules`, `hunt_tags`, `hunt_explain_rule`, `hunt_verify_models`, `hunt_mermaid`.
+`hunt_correlate`, `hunt_ingest_summary`, `hunt_custody`, `hunt_navigator`, `hunt_tactics`, `hunt_attack_graph`, `hunt_diff`, `hunt_diff_matrix`, `hunt_rules`, `hunt_tags`, `hunt_explain_rule`, `hunt_verify_models`, `hunt_mermaid`.
 
 ## License
 

@@ -46,7 +46,7 @@ const bundle = [
 ].join("\x1e");
 const repGlobal = JSON.parse(await runCall(new TextEncoder().encode(bundle), "json"));
 assert.equal(repGlobal.schema, "blood-hunt-report/v1");
-assert.equal(repGlobal.version, "2.3.0");
+assert.equal(repGlobal.version, "2.4.0");
 assert.equal(repGlobal.bundle_sha256.length, 64);
 assert.equal(repGlobal.evidence_digests.length, 3);
 assert.ok(repGlobal.correlations.some((c) => c.rule_id === "HUNT-CORR-001"));
@@ -149,5 +149,52 @@ const crossDiffBundle = [
 const crossRep = JSON.parse(await runCall(new TextEncoder().encode(crossDiffBundle), "json"));
 assert.ok(crossRep.correlations.some((c) => c.rule_id === "HUNT-CORR-031"));
 assert.ok(crossRep.correlations.some((c) => c.rule_id === "HUNT-CORR-032"));
-console.log("PASS [7/7]: bhunt_diff remediation proof JSON/SVG/MD/Navigator + cross-domain taint-diff/sbom-diff correlations (031/032) verified in 0-import wasm32");
+console.log("PASS [7/8]: bhunt_diff remediation proof JSON/SVG/MD/Navigator + cross-domain taint-diff/sbom-diff correlations (031/032) verified in 0-import wasm32");
+
+async function runMatrix(bundleStr, fmt) {
+  const inst = await WebAssembly.instantiate(mod, {});
+  const w = inst.exports;
+  if (typeof w.__wasm_call_ctors === "function") w.__wasm_call_ctors();
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const bU = enc.encode(bundleStr), fU = enc.encode(fmt);
+  const bL = Math.max(1, bU.length), fL = Math.max(1, fU.length);
+  const bP = w.blood_alloc(bL, 16) >>> 0, fP = w.blood_alloc(fL, 16) >>> 0;
+  let outCap = Math.max(131072, bU.length * 4), outP = w.blood_alloc(outCap, 16) >>> 0, trapped = false;
+  try {
+    new Uint8Array(w.memory.buffer, bP, bU.length).set(bU);
+    new Uint8Array(w.memory.buffer, fP, fU.length).set(fU);
+    let n = w.bhunt_diff_matrix(bP, bU.length, fP, fU.length, outP, outCap);
+    if (n < 0) {
+      w.blood_free(outP, outCap); outCap = (-n) + 64; outP = w.blood_alloc(outCap, 16) >>> 0;
+      n = w.bhunt_diff_matrix(bP, bU.length, fP, fU.length, outP, outCap);
+    }
+    assert.ok(n >= 0);
+    return dec.decode(new Uint8Array(w.memory.buffer, outP, n));
+  } catch (e) { trapped = true; throw e; }
+  finally { if (!trapped) { w.blood_free(bP, bL); w.blood_free(fP, fL); w.blood_free(outP, outCap); } }
+}
+
+const dmBundle = [
+  JSON.stringify({ schema: "bloodray-taint-diff/v1", path_a: "a.elf", path_b: "b.elf", verdict: "remediated", regression_score: 0, introduced_count: 0, fixed_count: 1, persisted_count: 0, flows: [{ state: "fixed", rule_id: "TAINT001", sink: "system", source: "param:rdi", func_before: "f" }] }),
+  JSON.stringify({ base: "a", head: "b", net_new_caps_count: 1, widened_caps: ["net:+[Process]"], narrowed_caps: [], new_ffi: ["ffi_mod"], new_unaudited: [], new_binary_imports: [], new_high_findings: [], removed_deps: [] }),
+  JSON.stringify({ schema: "blood-evtx-diff/v1", base: "a.evtx", head: "b.evtx", verdict: "remediated", regression_score: 0, introduced_count: 1, fixed_count: 0, persisted_count: 0, items: [{ state: "introduced", category: "sigma", rule_id: "S1", severity: "critical", label: "<script>dm</script>" }] }),
+  JSON.stringify({ schema: "blood-pcap-diff/v1", base: "a.pcap", head: "b.pcap", verdict: "clear", regression_score: 0, introduced_count: 0, fixed_count: 0, persisted_count: 0, new_ja4_count: 0, items: [] }),
+  JSON.stringify({ schema: "blood-yara-diff/v1", base: "a.bin", head: "b.bin", verdict: "clear", regression_score: 0, introduced_count: 0, fixed_count: 0, persisted_count: 0, rwx_delta: [0, 1], high_entropy_delta: [0, 0], items: [] }),
+].join("\x1e");
+const dmObj = JSON.parse(await runMatrix(dmBundle, "json"));
+assert.equal(dmObj.schema, "blood-hunt-diff-matrix/v1");
+assert.equal(dmObj.gate_verdict, "BLOCK");
+assert.equal(dmObj.coverage, "full");
+assert.equal(dmObj.domains_reported, 5);
+assert.equal(dmObj.domains_regressed, 3);
+const dmSvg = await runMatrix(dmBundle, "svg");
+assert.ok(dmSvg.includes("<svg ") && dmSvg.includes('data-gate="BLOCK"') && dmSvg.includes("&lt;script&gt;dm&lt;/script&gt;") && !dmSvg.includes("<script"));
+const dmMd = await runMatrix(dmBundle, "md");
+assert.ok(dmMd.includes("5-Domain Security Gate Matrix") && dmMd.includes("BLOCK"));
+const dmStrict = JSON.parse(await runMatrix(JSON.stringify({ schema: "bloodray-taint-diff/v1", path_a: "a", path_b: "b", verdict: "clear", regression_score: 0, introduced_count: 0, fixed_count: 0, persisted_count: 0, flows: [] }), "json-strict"));
+assert.equal(dmStrict.gate_verdict, "BLOCK");
+assert.equal(dmStrict.domains_missing, 4);
+const dmBad = JSON.parse(await runMatrix("{bad", "json"));
+assert.equal(dmBad.warnings.length, 1);
+console.log("PASS [8/8]: bhunt_diff_matrix 5-domain gate JSON/SVG/MD/strict/malformed verified in 0-import wasm32");
 console.log("ALL WASM32 NODE RUNTIME TESTS PASSED");
