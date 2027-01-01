@@ -53,7 +53,7 @@ fetch_blood_tool bloodray   v9.3.0  bloodray
 fetch_blood_tool blood-evtx v0.14.0 blood-evtx
 fetch_blood_tool blood-pcap v0.14.0 blood-pcap
 fetch_blood_tool blood-yara v0.13.0 blood-yara
-fetch_blood_tool blood-hunt v2.8.0  blood-hunt
+fetch_blood_tool blood-hunt v2.9.0  blood-hunt
 if [ "$(uname -m)" = "x86_64" ]; then
   fetch_bundletrace v0.18.0
 else
@@ -166,9 +166,28 @@ fi
 "${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format sarif > "$OUT_DIR/matrix.sarif"
 "${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format junit > "$OUT_DIR/matrix.junit.xml"
 
-# Independently validate generated matrix JSON, SARIF 2.1.0, SVG, and JUnit XML schemas
+# Independently verify the emitted 8-domain gate matrix and issue a tamper-evident receipt
+cat > "$OUT_DIR/matrix-policy.json" <<'EOF'
+{"require_all":true,"min_coverage":8,"max_score":1000}
+EOF
+set +e
+"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" --policy "$OUT_DIR/matrix-policy.json" --format summary > "$OUT_DIR/matrix-receipt.txt"
+MV_RC=$?
+set -e
+if [ "$MV_RC" -ne 0 ]; then
+  echo "suite_audit: unexpected matrix-verify exit code $MV_RC" >&2
+  cat "$OUT_DIR/matrix-receipt.txt" >&2 || true
+  exit "$MV_RC"
+fi
+"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" --policy "$OUT_DIR/matrix-policy.json" --format json  > "$OUT_DIR/matrix-receipt.json"
+"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" --policy "$OUT_DIR/matrix-policy.json" --format md    > "$OUT_DIR/matrix-receipt.md"
+"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" --policy "$OUT_DIR/matrix-policy.json" --format svg   > "$OUT_DIR/matrix-receipt.svg"
+"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" --policy "$OUT_DIR/matrix-policy.json" --format sarif > "$OUT_DIR/matrix-receipt.sarif"
+"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" --policy "$OUT_DIR/matrix-policy.json" --format junit > "$OUT_DIR/matrix-receipt.junit.xml"
+
+# Independently validate generated matrix JSON, SARIF 2.1.0, SVG, JUnit XML, and matrix-verify receipt
 python3 - "$OUT_DIR" <<'PYEOF'
-import json, sys, xml.etree.ElementTree as ET
+import json, re, subprocess, sys, xml.etree.ElementTree as ET
 from pathlib import Path
 
 d = Path(sys.argv[1])
@@ -182,8 +201,34 @@ assert "<script" not in svg_txt.lower()
 assert ET.fromstring(svg_txt).tag.endswith("svg")
 jt = ET.fromstring((d / "matrix.junit.xml").read_text(encoding="utf-8"))
 assert jt.tag == "testsuites" and jt.attrib["tests"] == "8"
-print(f"suite_audit: verified 8/8 matrix gate={mj['gate_verdict']} score={mj['composite_score']}/1000")
+
+mr = json.loads((d / "matrix-receipt.json").read_text(encoding="utf-8"))
+assert mr["schema"] == "blood-hunt-matrix-receipt/v1"
+assert mr["verified"] is True and mr["tampered"] is False
+assert re.fullmatch(r"[0-9a-f]{64}", mr["receipt_sha256"])
+mr_svg = (d / "matrix-receipt.svg").read_text(encoding="utf-8")
+assert "<script" not in mr_svg.lower() and ET.fromstring(mr_svg).tag.endswith("svg")
+mr_sar = json.loads((d / "matrix-receipt.sarif").read_text(encoding="utf-8"))
+assert mr_sar["version"] == "2.1.0" and len(mr_sar["runs"][0]["results"]) == 0
+mr_jt = ET.fromstring((d / "matrix-receipt.junit.xml").read_text(encoding="utf-8"))
+assert mr_jt.tag == "testsuites" and mr_jt.attrib["failures"] == "0"
+
+# Negative control: forged PASS/0 matrix must fail matrix-verify with exit 3
+forged = dict(mj)
+forged["gate_verdict"] = "PASS"
+forged["composite_score"] = 0
+forged_path = d / "matrix-forged.json"
+forged_path.write_text(json.dumps(forged), encoding="utf-8")
+proc = subprocess.run(
+    [str(d / "bin" / "blood-hunt"), "matrix-verify", str(forged_path), "--policy", str(d / "matrix-policy.json"), "--format", "json"],
+    capture_output=True, text=True, check=False,
+)
+assert proc.returncode == 3, f"expected rc=3 on forged matrix, got {proc.returncode}"
+mf = json.loads(proc.stdout)
+assert mf["verified"] is False and mf["tampered"] is True and len(mf["tamper_reasons"]) >= 1
+print(f"suite_audit: verified 8/8 matrix gate={mj['gate_verdict']} score={mj['composite_score']}/1000 receipt={mr['receipt_sha256'][:16]} (forged_rc=3)")
 PYEOF
 
 cat "$OUT_DIR/summary.txt"
 cat "$OUT_DIR/matrix-summary.txt"
+cat "$OUT_DIR/matrix-receipt.txt"
