@@ -13,9 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Run SHA-256 verified 7-tool correlation & 6-domain diff-matrix audit
+      - name: Run SHA-256 verified 9-tool correlation & 8-domain diff-matrix audit
         run: bash examples/suite_audit.sh ./suite-audit-out
-      - name: Upload correlated dossier & 6-domain gate matrix artifacts
+      - name: Upload correlated dossier & 8-domain gate matrix artifacts
         uses: actions/upload-artifact@v4
         with:
           name: h4-suite-audit-dossier

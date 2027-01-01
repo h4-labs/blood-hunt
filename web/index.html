@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:;">
-<title>blood-hunt v2.6.0 — Offline Zero-Authority Incident Studio</title>
+<title>blood-hunt v2.7.0 — Offline Zero-Authority Incident Studio</title>
 <style>
   :root { --bg:#0d1117; --panel:#161b22; --panel2:#1c2128; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --ok:#3fb950; --blue:#58a6ff; --red:#ff7b72; --amber:#f0883e; --yellow:#d29922; }
   * { box-sizing:border-box; }
@@ -52,8 +52,8 @@
 </head>
 <body>
 <header>
-  <div class="brand">blood-hunt <span class="badge accent">v2.6.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
-  <div><span class="badge">35 HUNT-CORR rules</span> <span class="badge">0 WASM imports</span> <span class="badge">caps: [] core</span> <span class="badge">Tarjan + Diff + 6-Domain Gate</span></div>
+  <div class="brand">blood-hunt <span class="badge accent">v2.7.0</span> <span class="badge ok" id="wasmBadge">loading wasm...</span></div>
+  <div><span class="badge">36 HUNT-CORR rules</span> <span class="badge">0 WASM imports</span> <span class="badge">caps: [] core</span> <span class="badge">Tarjan + Diff + 8-Domain Gate</span></div>
 </header>
 <main>
   <label class="drop" id="dropZone">
@@ -69,7 +69,7 @@
       <option value="entity">Entity-Scoped (same host/artifact)</option>
     </select>
     <button class="btn" id="openDiffBtn">Attack-Graph Diff</button>
-    <button class="btn" id="openMatrixBtn">6-Domain Gate Matrix</button>
+    <button class="btn" id="openMatrixBtn">8-Domain Gate Matrix</button>
     <button class="btn hidden" id="dlHtmlBtn">Download Offline HTML Dossier</button>
     <button class="btn hidden" id="dlAgSvgBtn">Download Attack Graph SVG</button>
     <button class="btn hidden" id="dlAgJsonBtn">Download Attack Graph JSON</button>
@@ -141,9 +141,9 @@
     </section>
     <section id="tab-matrix" class="hidden">
       <div class="toolbar">
-        <button class="btn primary" id="matrixDemoBtn">Load 6-Domain Gate Demo</button>
+        <button class="btn primary" id="matrixDemoBtn">Load 8-Domain Gate Demo</button>
         <button class="btn" id="matrixRunBtn">Evaluate Release Gate</button>
-        <label style="color:var(--dim);font-size:12px;display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="matrixStrictChk"> Require all 6 domains</label>
+        <label style="color:var(--dim);font-size:12px;display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="matrixStrictChk"> Require all 8 domains</label>
         <button class="btn hidden" id="dlMatrixSvgBtn">Download Matrix SVG</button>
         <button class="btn hidden" id="dlMatrixJsonBtn">Download Matrix JSON</button>
         <button class="btn hidden" id="dlMatrixMdBtn">Download Matrix Markdown</button>
@@ -151,10 +151,10 @@
         <button class="btn hidden" id="dlMatrixJunitBtn">Download Matrix JUnit</button>
       </div>
       <div style="margin:8px 0">
-        <label for="matrixIn" style="color:var(--dim);font-size:11px">Paste 0x1E-separated differential proof JSONs or a JSON array of diff reports (bloodray-taint-diff/v1, blood-sbom diff, blood-evtx-diff/v1, blood-pcap-diff/v1, blood-yara-diff/v1, bundletrace-diff/v1, blood-hunt-graph-diff/v1)</label>
+        <label for="matrixIn" style="color:var(--dim);font-size:11px">Paste 0x1E-separated differential proof JSONs or a JSON array of diff reports (bloodray-taint-diff/v1, blood-sbom diff, blood-evtx-diff/v1, blood-pcap-diff/v1, blood-yara-diff/v1, bundletrace-diff/v1, agentir-diff/v1, agenttap-diff/v1, blood-hunt-graph-diff/v1)</label>
         <textarea id="matrixIn" rows="8" style="width:100%;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"></textarea>
       </div>
-      <div class="status" id="matrixSummary" style="margin-bottom:8px">Click Load 6-Domain Gate Demo to verify all 6 tools locally inside <code>blood-hunt.wasm</code> (<code>0</code> imports).</div>
+      <div class="status" id="matrixSummary" style="margin-bottom:8px">Click Load 8-Domain Gate Demo to verify all 8 tools locally inside <code>blood-hunt.wasm</code> (<code>0</code> imports).</div>
       <div class="graph-wrap" id="matrixSvgBox"></div>
     </section>
     <section id="tab-exports" class="hidden">
@@ -175,7 +175,7 @@
       <pre class="out" id="exportOut">Select an export format above.</pre>
     </section>
   </div>
-  <footer>blood-hunt v2.6.0 — Pure Blood <code>0.0.30</code> (<code>deps: []</code>, <code>caps: []</code> core; 0-import <code>wasm32</code>). Strict CSP, zero external requests.</footer>
+  <footer>blood-hunt v2.7.0 — Pure Blood <code>0.0.30</code> (<code>deps: []</code>, <code>caps: []</code> core; 0-import <code>wasm32</code>). Strict CSP, zero external requests.</footer>
 </main>
 <script>
 (() => {
@@ -544,7 +544,7 @@
     let bundle = "";
     try { bundle = normalizeMatrixBundle($("matrixIn").value); }
     catch (e) { $("matrixSummary").textContent = `Invalid JSON array: ${e.message}`; return; }
-    if (!bundle) { $("matrixSummary").textContent = "Paste differential JSONs or click Load 6-Domain Gate Demo."; return; }
+    if (!bundle) { $("matrixSummary").textContent = "Paste differential JSONs or click Load 8-Domain Gate Demo."; return; }
     const suf = $("matrixStrictChk").checked ? "-strict" : "";
     lastMatrixJson = callMatrixWasm(bundle, `json${suf}`);
     const mj = JSON.parse(lastMatrixJson);
@@ -553,7 +553,7 @@
     lastMatrixMd = callMatrixWasm(bundle, `md${suf}`);
     lastMatrixSarif = callMatrixWasm(bundle, `sarif${suf}`);
     lastMatrixJunit = callMatrixWasm(bundle, `junit${suf}`);
-    $("matrixSummary").textContent = `GATE=${mj.gate_verdict} | coverage=${mj.domains_reported}/6 (${mj.coverage}) | composite=${mj.composite_score}/1000 | +${mj.total_introduced} intro -${mj.total_fixed} fixed =${mj.total_persisted} persisted`;
+    $("matrixSummary").textContent = `GATE=${mj.gate_verdict} | coverage=${mj.domains_reported}/8 (${mj.coverage}) | composite=${mj.composite_score}/1000 | +${mj.total_introduced} intro -${mj.total_fixed} fixed =${mj.total_persisted} persisted`;
     mountSvg($("matrixSvgBox"), lastMatrixSvg);
     $("dlMatrixSvgBtn").classList.remove("hidden");
     $("dlMatrixJsonBtn").classList.remove("hidden");
@@ -568,7 +568,9 @@
       { schema: "blood-evtx-diff/v1", base: "pre.evtx", head: "post.evtx", verdict: "regressed", regression_score: 300, introduced_count: 1, fixed_count: 0, persisted_count: 1, items: [{ state: "introduced", category: "sigma", rule_id: "SIG-4688", severity: "critical", label: "Encoded PowerShell child spawn" }] },
       { schema: "blood-pcap-diff/v1", base: "pre.pcap", head: "post.pcap", verdict: "regressed", regression_score: 200, introduced_count: 1, fixed_count: 0, persisted_count: 0, new_ja4_count: 1, items: [{ state: "introduced", category: "ja4s", rule_id: "PCAP-TLS-NEW", severity: "high", label: "ja4s=t120200_1301_a1b2c3d4" }] },
       { schema: "blood-yara-diff/v1", base: "api-v1.elf", head: "api-v2.elf", verdict: "regressed", regression_score: 300, introduced_count: 1, fixed_count: 0, persisted_count: 0, rwx_delta: [0, 1], high_entropy_delta: [0, 1], items: [{ state: "introduced", category: "meta", rule_id: "BYARA-RWX-REG", severity: "critical", label: "RWX sections increased (0 -> 1)" }] },
-      { schema: "bundletrace-diff/v1", before_target: "desktop-v1.asar", after_target: "desktop-v2.asar", verdict: "regressed", regression_score: 200, introduced_count: 1, fixed_count: 0, auth_changes: [], ipc_regressions: [{ channel: "open-path", reason: "unvalidated renderer arg" }], webmcp_changed: [], crypto_regressions: [], permissions_added: [], findings_new: [], findings_resolved: [] }
+      { schema: "bundletrace-diff/v1", before_target: "desktop-v1.asar", after_target: "desktop-v2.asar", verdict: "regressed", regression_score: 200, introduced_count: 1, fixed_count: 0, auth_changes: [], ipc_regressions: [{ channel: "open-path", reason: "unvalidated renderer arg" }], webmcp_changed: [], crypto_regressions: [], permissions_added: [], findings_new: [], findings_resolved: [] },
+      { schema: "agentir-diff/v1", base: "ws-v1.json", head: "ws-v2.json", verdict: "remediated", regression_score: 0, introduced_count: 0, fixed_count: 1, persisted_count: 0, new_secrets_count: 0, carved_deleted_delta: [1, 0], sealed_delta: [0, 0], items: [{ state: "fixed", category: "finding", rule_id: "AIR-RAG-001", severity: "high", agent: "openclaw", label: "RAG override removed" }] },
+      { schema: "agenttap-diff/v1", base: "fleet-v1.json", head: "fleet-v2.json", verdict: "regressed", regression_score: 100, introduced_count: 1, fixed_count: 0, persisted_count: 0, new_servers_count: 1, removed_servers_count: 0, items: [{ state: "introduced", category: "server", rule_id: "ATAP-SRV-NEW", severity: "medium", client: "Cursor", label: "Unwrapped MCP server shell" }] }
     ];
     $("matrixIn").value = JSON.stringify(demo, null, 2);
     runMatrix();

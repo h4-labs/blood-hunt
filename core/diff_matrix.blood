@@ -1,9 +1,9 @@
-// Pure-Blood 6-Domain Security Gate Matrix & Release Verdict Engine (deps: [], caps: []).
+// Pure-Blood 8-Domain Security Gate Matrix & Release Verdict Engine (deps: [], caps: []).
 // Aggregates differential proof JSONs from bloodray, blood-sbom, blood-evtx, blood-pcap,
-// blood-yara, and bundletrace (plus optional blood-hunt-graph-diff/v1), recomputes
+// blood-yara, bundletrace, agentir, and agenttap (plus optional blood-hunt-graph-diff/v1), recomputes
 // tamper-resistant domain verdicts and bounded regression scores (0..1000), hashes canonical
 // per-domain evidence with SHA-256 integrity digests, and renders summary, JSON, Markdown,
-// or zero-script 2x3 executive SVG.
+// SARIF 2.1.0, JUnit XML, or zero-script 2x4 executive SVG.
 
 @derive(Eq, Show)
 pub struct DomainDiffEntry {
@@ -125,7 +125,9 @@ fn dm_core_slot(idx: u64) -> (str, str, str) {
         2u64 => ("endpoint-evtx", "Endpoint EVTX", "blood-evtx")
         3u64 => ("network-pcap", "Network PCAP", "blood-pcap")
         4u64 => ("malware-yara", "Malware YARA", "blood-yara")
-        _ => ("bundle-asar", "Bundle JS/ASAR", "bundletrace")
+        5u64 => ("bundle-asar", "Bundle JS/ASAR", "bundletrace")
+        6u64 => ("agent-dfir", "AI-Agent DFIR", "agentir")
+        _ => ("agent-mcp", "MCP Runtime", "agenttap")
     }
 }
 
@@ -492,7 +494,65 @@ fn dm_parse_entry(raw: [u8], source_name: str) -> Result<DomainDiffEntry, str> {
         })
     }
 
-    // 7. Optional blood-hunt-graph-diff/v1 summary lane
+    // 7. agentir-diff/v1 (AI-agent DFIR & redacted-secret differential proof)
+    if schema == "agentir-diff/v1" {
+        let counted = dm_flow_highlights(root, "items", false)
+        let r_intro = dm_u64(root, "introduced_count")
+        let r_fixed = dm_u64(root, "fixed_count")
+        let r_pers = dm_u64(root, "persisted_count")
+        let new_sec = dm_u64(root, "new_secrets_count")
+        let carved = dm_u64_pair(root, "carved_deleted_delta")
+        let intro = if r_intro > counted.0 { r_intro } else { counted.0 }
+        let fixed = if r_fixed > counted.1 { r_fixed } else { counted.1 }
+        let pers = if r_pers > counted.2 { r_pers } else { counted.2 }
+        let carved_reg = carved.0 && carved.2 > carved.1
+        let score = dm_clamp_score(dm_u64(root, "regression_score"))
+        if (intro > 0u64 || new_sec > 0u64 || carved_reg) && score == 0u64 {
+            let synth = intro * 150u64 + new_sec * 300u64 + (if carved_reg { 50u64 } else { 0u64 })
+            score = dm_clamp_score(synth)
+        }
+        let eff_intro = if intro == 0u64 && new_sec > 0u64 { new_sec } else { intro }
+        let claimed = dm_str(root, "verdict")
+        let norm = dm_normalize_verdict(claimed.clone(), eff_intro, fixed, pers, score)
+        let extra = if carved.0 { "SEC+${new_sec} CARV ${carved.1}->${carved.2}" } else { "SEC+${new_sec}" }
+        return .Ok(DomainDiffEntry {
+            domain: "agent-dfir", label: "AI-Agent DFIR", tool: "agentir",
+            schema: schema, source_file: source_name.clone(),
+            base_ref: dm_str(root, "base"), head_ref: dm_str(root, "head"),
+            sha256: digest, present: true, claimed_verdict: claimed,
+            verdict: norm.0, verdict_overridden: norm.2, gate_state: norm.1,
+            regression_score: score, introduced_count: eff_intro, fixed_count: fixed, persisted_count: pers,
+            extra_metric: extra, highlights: counted.3
+        })
+    }
+
+    // 8. agenttap-diff/v1 (MCP fleet & runtime differential proof)
+    if schema == "agenttap-diff/v1" {
+        let counted = dm_flow_highlights(root, "items", false)
+        let r_intro = dm_u64(root, "introduced_count")
+        let r_fixed = dm_u64(root, "fixed_count")
+        let r_pers = dm_u64(root, "persisted_count")
+        let new_srv = dm_u64(root, "new_servers_count")
+        let rem_srv = dm_u64(root, "removed_servers_count")
+        let intro = if r_intro > counted.0 { r_intro } else { counted.0 }
+        let fixed = if r_fixed > counted.1 { r_fixed } else { counted.1 }
+        let pers = if r_pers > counted.2 { r_pers } else { counted.2 }
+        let score = dm_clamp_score(dm_u64(root, "regression_score"))
+        if intro > 0u64 && score == 0u64 { score = dm_clamp_score(intro * 150u64) }
+        let claimed = dm_str(root, "verdict")
+        let norm = dm_normalize_verdict(claimed.clone(), intro, fixed, pers, score)
+        return .Ok(DomainDiffEntry {
+            domain: "agent-mcp", label: "MCP Runtime", tool: "agenttap",
+            schema: schema, source_file: source_name.clone(),
+            base_ref: dm_str(root, "base"), head_ref: dm_str(root, "head"),
+            sha256: digest, present: true, claimed_verdict: claimed,
+            verdict: norm.0, verdict_overridden: norm.2, gate_state: norm.1,
+            regression_score: score, introduced_count: intro, fixed_count: fixed, persisted_count: pers,
+            extra_metric: "SRV+${new_srv} -${rem_srv}", highlights: counted.3
+        })
+    }
+
+    // 9. Optional blood-hunt-graph-diff/v1 summary lane
     if schema == "blood-hunt-graph-diff/v1" {
         let intro: u64 = 0u64
         let fixed: u64 = 0u64
@@ -545,6 +605,8 @@ fn dm_slot_index(domain: str) -> i64 {
         "network-pcap" => 3i64
         "malware-yara" => 4i64
         "bundle-asar" => 5i64
+        "agent-dfir" => 6i64
+        "agent-mcp" => 7i64
         _ => -1i64
     }
 }
@@ -584,7 +646,7 @@ fn dm_merge_entry(old: DomainDiffEntry, inc: DomainDiffEntry) -> DomainDiffEntry
 
 pub fn build_diff_matrix(entries: Vec<DomainDiffEntry>, warnings: Vec<str>, require_all: bool) -> DiffMatrixReport {
     let slots: Vec<DomainDiffEntry> = []
-    for i in 0u64..6u64 {
+    for i in 0u64..8u64 {
         let sl = dm_core_slot(i)
         slots.push(dm_empty_entry(sl.0, sl.1, sl.2))
     }
@@ -772,7 +834,7 @@ fn dm_push_entry_json(mut out: std.bytes.Bytes, e: DomainDiffEntry) {
 
 pub fn emit_diff_matrix_summary(m: DiffMatrixReport) -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("blood-hunt diff-matrix v${VERSION} | GATE=${m.gate_verdict} | coverage=${m.domains_reported}/6 (${m.coverage}) | composite=${m.composite_score}/1000 (max=${m.max_score})\n")
+    out.push_str("blood-hunt diff-matrix v${VERSION} | GATE=${m.gate_verdict} | coverage=${m.domains_reported}/8 (${m.coverage}) | composite=${m.composite_score}/1000 (max=${m.max_score})\n")
     out.push_str("Totals: +${m.total_introduced} introduced, -${m.total_fixed} fixed, =${m.total_persisted} persisted | regressed=${m.domains_regressed} improved=${m.domains_improved} clear=${m.domains_clear} missing=${m.domains_missing}\n")
     for d in m.domains {
         let ex = if d.extra_metric.len() > 0u64 { " [${d.extra_metric}]" } else { "" }
@@ -792,7 +854,7 @@ pub fn emit_diff_matrix_summary(m: DiffMatrixReport) -> str {
 
 pub fn emit_diff_matrix_md(m: DiffMatrixReport) -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("## 6-Domain Security Gate Matrix — **`${m.gate_verdict}`** (`${m.domains_reported}/6` domains, composite `${m.composite_score}/1000`)\n\n")
+    out.push_str("## 8-Domain Security Gate Matrix — **`${m.gate_verdict}`** (`${m.domains_reported}/8` domains, composite `${m.composite_score}/1000`)\n\n")
     out.push_str("| Domain | Tool | Verdict | Score | +Intro | -Fixed | =Persisted | Telemetry |\n")
     out.push_str("| --- | --- | --- | ---: | ---: | ---: | ---: | --- |\n")
     for d in m.domains {
@@ -830,10 +892,10 @@ fn dm_push_card(mut out: std.bytes.Bytes, x: u64, y: u64, w: u64, h: u64, d: Dom
     out.push_str("<rect x=\"${x}\" y=\"${y}\" width=\"${w}\" height=\"${h}\" rx=\"8\" fill=\"${bg}\" stroke=\"${bd}\" stroke-width=\"1.5\"${dash}/>")
     out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 21u64}\" fill=\"#e6edf3\" font-size=\"12\" font-weight=\"700\" font-family=\"ui-monospace,monospace\">${html_escape(d.label)}</text>")
     out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 36u64}\" fill=\"#8b949e\" font-size=\"10\" font-family=\"ui-monospace,monospace\">${html_escape(d.tool)}</text>")
-    let pill_w: u64 = 78u64
+    let pill_w: u64 = 72u64
     let px = x + w - pill_w - 10u64
     out.push_str("<rect x=\"${px}\" y=\"${y + 10u64}\" width=\"${pill_w}\" height=\"18\" rx=\"9\" fill=\"#0d1117\" stroke=\"${bd}\"/>")
-    out.push_str("<text x=\"${px + pill_w / 2u64}\" y=\"${y + 22u64}\" fill=\"${fg}\" font-size=\"9.5\" font-weight=\"700\" text-anchor=\"middle\" font-family=\"ui-monospace,monospace\">${html_escape(std.text.ascii_upper_str(d.verdict))}</text>")
+    out.push_str("<text x=\"${px + pill_w / 2u64}\" y=\"${y + 22u64}\" fill=\"${fg}\" font-size=\"9\" font-weight=\"700\" text-anchor=\"middle\" font-family=\"ui-monospace,monospace\">${html_escape(std.text.ascii_upper_str(d.verdict))}</text>")
     if !d.present {
         out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 72u64}\" fill=\"#8b949e\" font-size=\"10.5\" font-family=\"ui-monospace,monospace\">No diff supplied</text>")
         out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 90u64}\" fill=\"#6e7681\" font-size=\"9.5\" font-family=\"ui-monospace,monospace\">Run ${html_escape(d.tool)} diff</text>")
@@ -847,31 +909,31 @@ fn dm_push_card(mut out: std.bytes.Bytes, x: u64, y: u64, w: u64, h: u64, d: Dom
     if fill_w > 0u64 {
         out.push_str("<rect x=\"${x + 12u64}\" y=\"${y + 66u64}\" width=\"${fill_w}\" height=\"7\" rx=\"3\" fill=\"${bd}\"/>")
     }
-    out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 90u64}\" fill=\"#ff7b72\" font-size=\"10\" font-family=\"ui-monospace,monospace\">+${d.introduced_count} intro</text>")
-    out.push_str("<text x=\"${x + 76u64}\" y=\"${y + 90u64}\" fill=\"#3fb950\" font-size=\"10\" font-family=\"ui-monospace,monospace\">-${d.fixed_count} fix</text>")
-    out.push_str("<text x=\"${x + 132u64}\" y=\"${y + 90u64}\" fill=\"#8b949e\" font-size=\"10\" font-family=\"ui-monospace,monospace\">=${d.persisted_count} keep</text>")
+    out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 90u64}\" fill=\"#ff7b72\" font-size=\"9.5\" font-family=\"ui-monospace,monospace\">+${d.introduced_count} intro</text>")
+    out.push_str("<text x=\"${x + 70u64}\" y=\"${y + 90u64}\" fill=\"#3fb950\" font-size=\"9.5\" font-family=\"ui-monospace,monospace\">-${d.fixed_count} fix</text>")
+    out.push_str("<text x=\"${x + 118u64}\" y=\"${y + 90u64}\" fill=\"#8b949e\" font-size=\"9.5\" font-family=\"ui-monospace,monospace\">=${d.persisted_count} keep</text>")
     if d.extra_metric.len() > 0u64 {
-        out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 109u64}\" fill=\"#58a6ff\" font-size=\"9.5\" font-family=\"ui-monospace,monospace\">${html_escape(dm_trunc(d.extra_metric, 29u64))}</text>")
+        out.push_str("<text x=\"${x + 12u64}\" y=\"${y + 109u64}\" fill=\"#58a6ff\" font-size=\"9\" font-family=\"ui-monospace,monospace\">${html_escape(dm_trunc(d.extra_metric, 28u64))}</text>")
     }
     let hy = y + 127u64
     for i in 0u64..d.highlights.len() {
         if i >= 2u64 { break }
         let ht = d.highlights[i]
         let hc = if ht.starts_with("+") { "#ff7b72" } else { "#3fb950" }
-        out.push_str("<text x=\"${x + 12u64}\" y=\"${hy}\" fill=\"${hc}\" font-size=\"9\" font-family=\"ui-monospace,monospace\">${html_escape(dm_trunc(ht, 31u64))}</text>")
+        out.push_str("<text x=\"${x + 12u64}\" y=\"${hy}\" fill=\"${hc}\" font-size=\"8.8\" font-family=\"ui-monospace,monospace\">${html_escape(dm_trunc(ht, 32u64))}</text>")
         hy += 14u64
     }
     out.push_str("<text x=\"${x + 12u64}\" y=\"${y + h - 10u64}\" fill=\"#6e7681\" font-size=\"8.5\" font-family=\"ui-monospace,monospace\">sha256:${html_escape(dm_trunc(d.sha256, 16u64))}</text>")
     out.push_str("</g>")
 }
 
-/// Renders an executive zero-script XSS-escaped 6-Domain Security Gate Matrix SVG (`2x3` grid, `caps: []`).
+/// Renders an executive zero-script XSS-escaped 8-Domain Security Gate Matrix SVG (`2x4` grid, `caps: []`).
 pub fn emit_diff_matrix_svg(m: DiffMatrixReport) -> str {
-    let out = std.bytes.Bytes.with_capacity(8192u64)
-    let card_w: u64 = 340u64
+    let out = std.bytes.Bytes.with_capacity(10240u64)
+    let card_w: u64 = 270u64
     let card_h: u64 = 166u64
     let gap: u64 = 14u64
-    let cols_n: u64 = 3u64
+    let cols_n: u64 = 4u64
     let rows_n: u64 = 2u64
     let svg_w: u64 = 20u64 + cols_n * card_w + (cols_n - 1u64) * gap + 20u64
     let grid_h: u64 = rows_n * card_h + (rows_n - 1u64) * gap
@@ -881,9 +943,9 @@ pub fn emit_diff_matrix_svg(m: DiffMatrixReport) -> str {
     let gate_bg = if m.gate_verdict == "BLOCK" { "#2d1215" } else { "#0f2417" }
     let gate_bd = if m.gate_verdict == "BLOCK" { "#f85149" } else { "#238636" }
 
-    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${svg_w} ${svg_h}\" width=\"${svg_w}\" height=\"${svg_h}\" role=\"img\" aria-label=\"6-domain security gate matrix\" data-gate=\"${html_escape(m.gate_verdict)}\" style=\"background:#0d1117;border:1px solid #30363d;border-radius:10px\">")
-    out.push_str("<text x=\"20\" y=\"29\" fill=\"#e6edf3\" font-size=\"15\" font-weight=\"700\" font-family=\"ui-monospace,monospace\">blood-hunt v${VERSION} — 6-Domain Security Gate Matrix</text>")
-    out.push_str("<text x=\"20\" y=\"48\" fill=\"#8b949e\" font-size=\"10.5\" font-family=\"ui-monospace,monospace\">coverage=${m.domains_reported}/6 (${html_escape(m.coverage)}) | regressed=${m.domains_regressed} improved=${m.domains_improved} clear=${m.domains_clear} missing=${m.domains_missing} | +${m.total_introduced} intro -${m.total_fixed} fixed =${m.total_persisted} keep</text>")
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${svg_w} ${svg_h}\" width=\"${svg_w}\" height=\"${svg_h}\" role=\"img\" aria-label=\"8-domain security gate matrix\" data-gate=\"${html_escape(m.gate_verdict)}\" style=\"background:#0d1117;border:1px solid #30363d;border-radius:10px\">")
+    out.push_str("<text x=\"20\" y=\"29\" fill=\"#e6edf3\" font-size=\"15\" font-weight=\"700\" font-family=\"ui-monospace,monospace\">blood-hunt v${VERSION} — 8-Domain Security Gate Matrix</text>")
+    out.push_str("<text x=\"20\" y=\"48\" fill=\"#8b949e\" font-size=\"10.5\" font-family=\"ui-monospace,monospace\">coverage=${m.domains_reported}/8 (${html_escape(m.coverage)}) | regressed=${m.domains_regressed} improved=${m.domains_improved} clear=${m.domains_clear} missing=${m.domains_missing} | +${m.total_introduced} intro -${m.total_fixed} fixed =${m.total_persisted} keep</text>")
     let gx = svg_w - 156u64
     out.push_str("<rect x=\"${gx}\" y=\"14\" width=\"136\" height=\"38\" rx=\"8\" fill=\"${gate_bg}\" stroke=\"${gate_bd}\" stroke-width=\"1.8\"/>")
     out.push_str("<text x=\"${gx + 68u64}\" y=\"32\" fill=\"${gate_fg}\" font-size=\"14\" font-weight=\"700\" text-anchor=\"middle\" font-family=\"ui-monospace,monospace\">GATE: ${html_escape(m.gate_verdict)}</text>")
