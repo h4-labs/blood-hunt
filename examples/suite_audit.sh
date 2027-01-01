@@ -167,11 +167,9 @@ fi
 "${BIN_DIR}/blood-hunt" diff-matrix "${DIFFS[@]}" --require-all --format junit > "$OUT_DIR/matrix.junit.xml"
 
 # Independently verify the emitted 8-domain gate matrix and issue a tamper-evident receipt
-cat > "$OUT_DIR/matrix-policy.json" <<'EOF'
-{"require_all":true,"min_coverage":8,"max_score":1000}
-EOF
+MV_ARGS=(--require-all --min-coverage 8 --max-score 1000)
 set +e
-"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" --policy "$OUT_DIR/matrix-policy.json" --format summary > "$OUT_DIR/matrix-receipt.txt"
+"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" "${MV_ARGS[@]}" --format summary > "$OUT_DIR/matrix-receipt.txt"
 MV_RC=$?
 set -e
 if [ "$MV_RC" -ne 0 ]; then
@@ -179,11 +177,11 @@ if [ "$MV_RC" -ne 0 ]; then
   cat "$OUT_DIR/matrix-receipt.txt" >&2 || true
   exit "$MV_RC"
 fi
-"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" --policy "$OUT_DIR/matrix-policy.json" --format json  > "$OUT_DIR/matrix-receipt.json"
-"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" --policy "$OUT_DIR/matrix-policy.json" --format md    > "$OUT_DIR/matrix-receipt.md"
-"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" --policy "$OUT_DIR/matrix-policy.json" --format svg   > "$OUT_DIR/matrix-receipt.svg"
-"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" --policy "$OUT_DIR/matrix-policy.json" --format sarif > "$OUT_DIR/matrix-receipt.sarif"
-"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" --policy "$OUT_DIR/matrix-policy.json" --format junit > "$OUT_DIR/matrix-receipt.junit.xml"
+"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" "${MV_ARGS[@]}" --format json  > "$OUT_DIR/matrix-receipt.json"
+"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" "${MV_ARGS[@]}" --format md    > "$OUT_DIR/matrix-receipt.md"
+"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" "${MV_ARGS[@]}" --format svg   > "$OUT_DIR/matrix-receipt.svg"
+"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" "${MV_ARGS[@]}" --format sarif > "$OUT_DIR/matrix-receipt.sarif"
+"${BIN_DIR}/blood-hunt" matrix-verify "$OUT_DIR/matrix.json" "${MV_ARGS[@]}" --format junit > "$OUT_DIR/matrix-receipt.junit.xml"
 
 # Independently validate generated matrix JSON, SARIF 2.1.0, SVG, JUnit XML, and matrix-verify receipt
 python3 - "$OUT_DIR" <<'PYEOF'
@@ -220,7 +218,7 @@ forged["composite_score"] = 0
 forged_path = d / "matrix-forged.json"
 forged_path.write_text(json.dumps(forged), encoding="utf-8")
 proc = subprocess.run(
-    [str(d / "bin" / "blood-hunt"), "matrix-verify", str(forged_path), "--policy", str(d / "matrix-policy.json"), "--format", "json"],
+    [str(d / "bin" / "blood-hunt"), "matrix-verify", str(forged_path), "--require-all", "--min-coverage", "8", "--max-score", "1000", "--format", "json"],
     capture_output=True, text=True, check=False,
 )
 assert proc.returncode == 3, f"expected rc=3 on forged matrix, got {proc.returncode}"
