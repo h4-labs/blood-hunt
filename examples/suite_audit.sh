@@ -53,7 +53,7 @@ fetch_blood_tool bloodray   v9.4.0  bloodray
 fetch_blood_tool blood-evtx v0.15.0 blood-evtx
 fetch_blood_tool blood-pcap v0.15.0 blood-pcap
 fetch_blood_tool blood-yara v0.14.0 blood-yara
-fetch_blood_tool blood-hunt v2.13.0 blood-hunt
+fetch_blood_tool blood-hunt v2.14.0 blood-hunt
 if [ "$(uname -m)" = "x86_64" ]; then
   fetch_bundletrace v0.20.0
 else
