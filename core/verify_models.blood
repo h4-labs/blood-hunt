@@ -151,7 +151,7 @@ pub fn check_tactic_progression_monotonic(enforce: bool) -> ModelResult {
         let prev_max: u64 = 0u64
         for s in seq {
             states += 1u64
-            let bit: u64 = 1u64 << s.to_u64()
+            let bit: u64 = 1u64 << (s.to_u64() & 63u64)
             seen_mask = if enforce { seen_mask | bit } else { bit }
             let span: u64 = 0u64
             let mx: u64 = 0u64
