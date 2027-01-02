@@ -1209,6 +1209,13 @@ test "v2.15.0 bloodtrap native JSON + SARIF ingest and HUNT-CORR-040" {
     assert fs_solo[0].artifact == "wasm/lib.blood" && fs_solo[0].entity == "prod-api-01"
     assert has_corr(correlate_findings_scoped(fs_pair, ws_pair, "entity", []), "HUNT-CORR-040")
 
+    // OCSF violations[] also preserve target/root entity while keeping mcp.tool_name as artifact.
+    let ocsf_raw = std.bytes.of_str("{\"class_uid\":2004,\"target\":\"prod-api-01\",\"mcp\":{\"tool_name\":\"read_file\"},\"violations\":[{\"rule_id\":\"MCP-2026-CACHE-001\",\"severity\":\"CRITICAL\",\"detail\":\"cacheScope=public\"}]}")
+    let fs_o: Vec<HuntFinding> = []
+    let ws_o: Vec<str> = []
+    ingest_artifact_json(ocsf_raw.view_of(), "tap.ocsf.jsonl", mut fs_o, mut ws_o)
+    assert fs_o.len() == 1u64 && fs_o[0].artifact == "read_file" && fs_o[0].entity == "prod-api-01"
+
     // SARIF 2.1.0 from bloodtrap also enriches tags and fires HUNT-CORR-040 with blood-sbom FFI.
     let bt_sarif = std.bytes.of_str("{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"bloodtrap\",\"version\":\"0.2.3\"}},\"results\":[{\"ruleId\":\"BTRAP-013\",\"level\":\"error\",\"message\":{\"text\":\"cycle overflow\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"core/graph.blood\"}}}]}]}]}")
     let sb_raw = std.bytes.of_str("{\"schema\":\"blood-sbom-snapshot/v1\",\"root_name\":\"prod-api-01\",\"findings\":[{\"rule_id\":\"BSBOM-FFI-008\",\"severity\":\"high\",\"message\":\"ffi link\",\"tags\":[\"ffi\"]}]}")

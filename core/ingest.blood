@@ -1224,7 +1224,7 @@ fn ingest_single_json_object(raw: [u8], source_name: str, mut out: Vec<HuntFindi
                                 rule_id: rid_v
                                 severity: parse_severity(j_str(v, "severity"))
                                 artifact: art_v.clone()
-                                entity: normalize_entity(art_v)
+                                entity: if tgt.len() > 0u64 { tgt_ent.clone() } else { normalize_entity(art_v) }
                                 timestamp: ev_ts.clone()
                                 message: msg
                                 tags: tgs
