@@ -62,7 +62,7 @@
     <div class="status" id="status">Zero bytes leave your browser. All parsing, correlation, SHA-256 custody hashing, and dossier generation execute locally inside freestanding <code>blood-hunt.wasm</code>.</div>
   </label>
   <div class="toolbar">
-    <button class="btn primary" id="demoBtn">Load 6-Tool Demo Incident Case</button>
+    <button class="btn primary" id="demoBtn">Load 7-Tool Demo Incident Case</button>
     <label for="scopeSel" style="color:var(--dim);font-size:12px;margin-left:8px">Correlation scope:</label>
     <select class="sel" id="scopeSel">
       <option value="global">Global (cross-artifact)</option>
@@ -240,6 +240,7 @@
   const DEMO_ARTIFACTS = [
     { schema: "blood-sbom-snapshot/v1", root_name: "prod-api-01", findings: [{ rule_id: "BSBOM-BIN-008", severity: "high", message: "PE DYNAMIC_BASE without .reloc" }, { rule_id: "BSBOM-TLS-001", severity: "high", message: "unaudited TLS backend" }] },
     { schema: "bloodray-dossier/v1", path: "prod-api-01.elf", findings: [{ rule_id: "BRAY031", severity: "high", message: "ELF SHT_GNU_HASH + upward dylib load surface" }, { rule_id: "BRAY-TAINT-001", severity: "critical", message: "CWE-78 command taint path in dispatch()" }] },
+    { tool: "bloodtrap", version: "0.2.5", root: "prod-api-01", findings: [{ rule_id: "BTRAP-003", severity: "high", file: "core/parser.blood", line: 42, message: "unvalidated UTF-8 byte slice on external input" }, { rule_id: "BTRAP-014", severity: "medium", file: "core/codec.blood", line: 18, message: "signed negation can trap at MIN" }] },
     { schema: "bundletrace-report/v1", target: "prod-api-01", findings: [{ rule_id: "BT-SC-SCRIPT-004", severity: "high", timestamp: "2026-12-31T14:00:00Z", message: ".claude/hooks script writes outside workspace" }] },
     { schema: "agenttap-ocsf/v1", target: "prod-api-01", findings: [{ rule_id: "MCP-OAUTH-005", severity: "high", timestamp: "2026-12-31T14:01:00Z", message: "JWT crit header rejected on MCP gateway" }, { rule_id: "DLP-SAAS-001", severity: "critical", timestamp: "2026-12-31T14:01:15Z", message: "Redacted cloud token in tool argument" }] },
     { schema: "blood-evtx-report/v1", source: "prod-api-01.evtx", sigma_hits: [{ rule_id: "SIG-001", level: "critical", computer: "PROD-API-01", timestamp: "2026-12-31T14:02:00Z", title: "Encoded PowerShell child spawn", tags: ["attack.t1059.001"] }], anomalies: [{ rule_id: "EVTX-CORR-012", severity: "critical", computer: "PROD-API-01", message: "4719 audit policy tamper + proc" }] },

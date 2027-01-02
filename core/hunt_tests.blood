@@ -1205,6 +1205,9 @@ test "v2.15.0 bloodtrap native JSON + SARIF ingest and HUNT-CORR-040" {
     ingest_artifact_json(br_raw.view_of(), "bloodray.json", mut fs_pair, mut ws_pair)
     let rep_pair = correlate_findings(fs_pair, ws_pair)
     assert has_corr(rep_pair, "HUNT-CORR-040")
+    // Entity-scoped correlation preserves root entity when findings carry per-file paths.
+    assert fs_solo[0].artifact == "wasm/lib.blood" && fs_solo[0].entity == "prod-api-01"
+    assert has_corr(correlate_findings_scoped(fs_pair, ws_pair, "entity", []), "HUNT-CORR-040")
 
     // SARIF 2.1.0 from bloodtrap also enriches tags and fires HUNT-CORR-040 with blood-sbom FFI.
     let bt_sarif = std.bytes.of_str("{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"bloodtrap\",\"version\":\"0.2.3\"}},\"results\":[{\"ruleId\":\"BTRAP-013\",\"level\":\"error\",\"message\":{\"text\":\"cycle overflow\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"core/graph.blood\"}}}]}]}]}")

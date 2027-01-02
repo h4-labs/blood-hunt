@@ -195,6 +195,13 @@ pub fn normalize_entity(raw: str) -> str {
     else if out.ends_with(".pcapng") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 7u64)]) }
     else if out.ends_with(".pcap") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 5u64)]) }
     else if out.ends_with(".bin") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 4u64)]) }
+    else if out.ends_with(".elf") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 4u64)]) }
+    else if out.ends_with(".exe") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 4u64)]) }
+    else if out.ends_with(".dll") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 4u64)]) }
+    else if out.ends_with(".so") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 3u64)]) }
+    else if out.ends_with(".dylib") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 6u64)]) }
+    else if out.ends_with(".asar") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 5u64)]) }
+    else if out.ends_with(".vsix") { out = std.text.from_utf8_lossy(std.bytes.of_str(out)[0u64..(out.len() - 5u64)]) }
     if out.len() == 0u64 { "unknown" } else { out }
 }
 
@@ -1189,7 +1196,7 @@ fn ingest_single_json_object(raw: [u8], source_name: str, mut out: Vec<HuntFindi
                         rule_id: rid_v
                         severity: parse_severity(j_str(f, "severity"))
                         artifact: art_v.clone()
-                        entity: normalize_entity(art_v)
+                        entity: if tgt.len() > 0u64 { tgt_ent.clone() } else { normalize_entity(art_v) }
                         timestamp: j_str(f, "timestamp")
                         message: j_str(f, "message")
                         tags: tgs
