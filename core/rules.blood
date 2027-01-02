@@ -275,6 +275,13 @@ pub fn builtin_corr_rules() -> Vec<CorrRuleDoc> {
             description: "Correlates Windows EVTX integrity/tamper/slack/timestomp/BinXML-defense alerts (`EVTX-TAMPER-001..008`, `EVTX-CORR-004`), network framing or DNS compression-loop attacks (`PCAP-SEC-002`, `PCAP-SEC-008`), or wire-chain tampering (`RECON-CHAIN-TAMPER`) across multiple tools or paired with packed/RWX binaries (`BYARA-ENTROPY-001`, `BYARA-RWX-001`)."
             remediation: "Preserve raw evidence hashes immediately, recover unallocated EVTX slack records, isolate hosts sending CWE-776 parser-bomb traffic, and triage co-occurring packed or RWX executables."
         },
+        CorrRuleDoc {
+            id: "HUNT-CORR-040", title: "Blood Runtime-Trap / Unsafe / Soundness Finding + Supply-Chain or Binary Risk"
+            severity: .High
+            tags: ["kill-chain", "bloodtrap", "runtime-trap", "parser-soundness", "supply-chain", "unsafe", "cwe-190", "cwe-119"]
+            description: "Correlates medium/high `bloodtrap` runtime-trap, OOM, HashDoS, capability-gap, or `std.Unsafe` findings (`BTRAP-001..015`) with supply-chain/FFI exposure (`blood-sbom` `BSBOM-FFI-007/008/009`/`BSBOM-BIN-008..013`), binary taint/loader hazards (`bloodray` `BRAY031/032/034`/`BRAY-TAINT-*`), RWX/packed binaries (`blood-yara`), native-addon/WebMCP loading (`bundletrace`), or anti-forensics tampering."
+            remediation: "Remediate the trapping arithmetic, allocation, cycle, negation, or unseeded map in the Blood source (`bloodtrap`), isolate `std.Unsafe` behind audited wrappers, pin `caps: []` in `package.blood`, and verify downstream binary/FFI supply-chain posture."
+        },
     ]
 }
 

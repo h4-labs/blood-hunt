@@ -507,7 +507,7 @@ test "v1.6.0 ingests SARIF 2.1.0 codeFlows and bloodray-taint/v1 witness chains"
 }
 
 test "v1.7.0 HUNT-CORR-029 and HUNT-CORR-030 cross-tool correlation" {
-    assert builtin_corr_rules().len() == 39u64
+    assert builtin_corr_rules().len() == 40u64
 
     let evtx = std.bytes.of_str("{\"schema\":\"blood-evtx-report/v1\",\"source\":\"dc01.evtx\",\"sigma_hits\":[{\"rule_id\":\"001a2b3c-4886-4000-8000-000000000031\",\"title\":\"ADCS SAN\",\"level\":\"high\",\"computer\":\"DC01\",\"tags\":[\"attack.t1649\"]}]}")
     let pcap = std.bytes.of_str("{\"schema\":\"blood-pcap-report/v1\",\"source\":\"dc01.pcap\",\"alerts\":[{\"rule_id\":\"PCAP-SEC-031\",\"severity\":\"medium\",\"src_ip\":\"DC01\",\"message\":\"DoH\"},{\"rule_id\":\"PCAP-SEC-033\",\"severity\":\"high\",\"src_ip\":\"DC01\",\"message\":\"ALPN\"}]}")
@@ -1184,5 +1184,35 @@ test "v2.14.0 PCAP-SEC-002/008, EVTX-TAMPER/CORR, BYARA-ENTROPY-001, and HUNT-CO
     assert fs[0].tags.contains("cwe-776") && fs[0].tags.contains("anti-forensics")
     assert fs[1].tags.contains("framing") && fs[1].tags.contains("anti-forensics")
     assert has_corr(correlate_findings(fs, ws), "HUNT-CORR-039")
-    assert builtin_corr_rules().len() == 39u64
+    assert builtin_corr_rules().len() == 40u64
+}
+
+test "v2.15.0 bloodtrap native JSON + SARIF ingest and HUNT-CORR-040" {
+    let bt_raw = std.bytes.of_str("{\"tool\":\"bloodtrap\",\"version\":\"0.2.3\",\"root\":\"prod-api-01\",\"findings\":[{\"rule_id\":\"BTRAP-014\",\"severity\":\"high\",\"file\":\"wasm/lib.blood\",\"line\":42,\"message\":\"negation traps at MIN\"},{\"rule_id\":\"BTRAP-009\",\"severity\":\"high\",\"file\":\"ffi/bridge.blood\",\"line\":10,\"message\":\"unsafe block\"},{\"rule_id\":\"BTRAP-006\",\"severity\":\"medium\",\"file\":\"core/map.blood\",\"line\":8,\"message\":\"unseeded std.Map\"},{\"rule_id\":\"BTRAP-010\",\"severity\":\"medium\",\"file\":\"core/package.blood\",\"line\":1,\"message\":\"missing caps\"}]}")
+    let fs_solo: Vec<HuntFinding> = []
+    let ws_solo: Vec<str> = []
+    ingest_artifact_json(bt_raw.view_of(), "bloodtrap.json", mut fs_solo, mut ws_solo)
+    assert ws_solo.len() == 0u64 && fs_solo.len() == 4u64
+    assert fs_solo[0].tool == "bloodtrap" && fs_solo[0].tags.contains("bloodtrap") && fs_solo[0].tags.contains("runtime-trap") && fs_solo[0].tags.contains("parser-soundness") && fs_solo[0].tags.contains("integer-overflow")
+    assert fs_solo[1].tags.contains("unsafe") && fs_solo[1].tags.contains("cwe-119")
+    assert fs_solo[2].tags.contains("hashdos") && fs_solo[2].tags.contains("dos")
+    assert fs_solo[3].tags.contains("capability") && fs_solo[3].tags.contains("supply-chain")
+    assert !has_corr(correlate_findings(fs_solo, ws_solo), "HUNT-CORR-040")
+
+    let br_raw = std.bytes.of_str("{\"schema\":\"bloodray-dossier/v1\",\"path\":\"prod-api-01.elf\",\"findings\":[{\"rule_id\":\"BRAY-TAINT-001\",\"severity\":\"critical\",\"message\":\"taint flow\"}]}")
+    let fs_pair = fs_solo.clone()
+    let ws_pair: Vec<str> = []
+    ingest_artifact_json(br_raw.view_of(), "bloodray.json", mut fs_pair, mut ws_pair)
+    let rep_pair = correlate_findings(fs_pair, ws_pair)
+    assert has_corr(rep_pair, "HUNT-CORR-040")
+
+    // SARIF 2.1.0 from bloodtrap also enriches tags and fires HUNT-CORR-040 with blood-sbom FFI.
+    let bt_sarif = std.bytes.of_str("{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"bloodtrap\",\"version\":\"0.2.3\"}},\"results\":[{\"ruleId\":\"BTRAP-013\",\"level\":\"error\",\"message\":{\"text\":\"cycle overflow\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"core/graph.blood\"}}}]}]}]}")
+    let sb_raw = std.bytes.of_str("{\"schema\":\"blood-sbom-snapshot/v1\",\"root_name\":\"prod-api-01\",\"findings\":[{\"rule_id\":\"BSBOM-FFI-008\",\"severity\":\"high\",\"message\":\"ffi link\",\"tags\":[\"ffi\"]}]}")
+    let fs_s: Vec<HuntFinding> = []
+    let ws_s: Vec<str> = []
+    ingest_artifact_json(bt_sarif.view_of(), "bloodtrap.sarif", mut fs_s, mut ws_s)
+    ingest_artifact_json(sb_raw.view_of(), "sbom.json", mut fs_s, mut ws_s)
+    assert fs_s[0].tags.contains("bloodtrap") && fs_s[0].tags.contains("bounds")
+    assert has_corr(correlate_findings(fs_s, ws_s), "HUNT-CORR-040")
 }

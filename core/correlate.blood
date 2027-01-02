@@ -93,6 +93,7 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
     let addon_webmcp_ev: Vec<str> = []; let addon_webmcp_tools: Vec<str> = []; let addon_webmcp_ents: Vec<str> = []
     let addon_corrob_ev: Vec<str> = []; let addon_corrob_tools: Vec<str> = []; let addon_corrob_ents: Vec<str> = []
     let tamper_ev: Vec<str> = []; let tamper_tools: Vec<str> = []; let tamper_ents: Vec<str> = []
+    let btrap_ev: Vec<str> = []; let btrap_tools: Vec<str> = []; let btrap_ents: Vec<str> = []
 
     for f in findings {
         let lbl = "${f.tool}:${f.rule_id} (${f.artifact})"
@@ -349,6 +350,11 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
             if ai_diff_ev.len() < 8u64 { push_unique_str(mut ai_diff_ev, lbl) }
             push_unique_str(mut ai_diff_tools, f.tool)
             push_unique_str(mut ai_diff_ents, f.entity)
+        }
+        if (f.tool == "bloodtrap" || f.rule_id.starts_with("BTRAP-")) && severity_rank(f.severity) >= 2u8 {
+            if btrap_ev.len() < 8u64 { push_unique_str(mut btrap_ev, lbl) }
+            push_unique_str(mut btrap_tools, f.tool)
+            push_unique_str(mut btrap_ents, f.entity)
         }
     }
 
@@ -773,6 +779,23 @@ fn evaluate_bucket(findings: [HuntFinding], scope_mode: str, mut corrs: Vec<Corr
         if ts.len() >= 2u64 {
             match find_corr_rule("HUNT-CORR-039") {
                 .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-039", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
+                .None => {}
+            }
+        }
+    }
+    if btrap_ev.len() > 0u64 && (supply_ev.len() > 0u64 || sc_ffi_ev.len() > 0u64 || gnu_dylib_ev.len() > 0u64 || taint_ev.len() > 0u64 || mem_rwx_ev.len() > 0u64 || addon_webmcp_ev.len() > 0u64 || tamper_ev.len() > 0u64) {
+        let bt1_t = merge_str_lists(merge_str_lists(supply_tools.view_of(), sc_ffi_tools.view_of(), 16u64).view_of(), merge_str_lists(gnu_dylib_tools.view_of(), taint_tools.view_of(), 16u64).view_of(), 16u64)
+        let bt2_t = merge_str_lists(mem_rwx_tools.view_of(), merge_str_lists(addon_webmcp_tools.view_of(), tamper_tools.view_of(), 16u64).view_of(), 16u64)
+        let bt1_e = merge_str_lists(merge_str_lists(supply_ents.view_of(), sc_ffi_ents.view_of(), 16u64).view_of(), merge_str_lists(gnu_dylib_ents.view_of(), taint_ents.view_of(), 16u64).view_of(), 16u64)
+        let bt2_e = merge_str_lists(mem_rwx_ents.view_of(), merge_str_lists(addon_webmcp_ents.view_of(), tamper_ents.view_of(), 16u64).view_of(), 16u64)
+        let bt1_v = merge_str_lists(merge_str_lists(supply_ev.view_of(), sc_ffi_ev.view_of(), 8u64).view_of(), merge_str_lists(gnu_dylib_ev.view_of(), taint_ev.view_of(), 8u64).view_of(), 8u64)
+        let bt2_v = merge_str_lists(mem_rwx_ev.view_of(), merge_str_lists(addon_webmcp_ev.view_of(), tamper_ev.view_of(), 8u64).view_of(), 8u64)
+        let ts = merge_str_lists(btrap_tools.view_of(), merge_str_lists(bt1_t.view_of(), bt2_t.view_of(), 16u64).view_of(), 16u64)
+        let es = merge_str_lists(btrap_ents.view_of(), merge_str_lists(bt1_e.view_of(), bt2_e.view_of(), 16u64).view_of(), 16u64)
+        let ev = merge_str_lists(btrap_ev.view_of(), merge_str_lists(bt1_v.view_of(), bt2_v.view_of(), 8u64).view_of(), 12u64)
+        if ts.len() >= 2u64 {
+            match find_corr_rule("HUNT-CORR-040") {
+                .Some(rd) => corrs.push(CorrelatedAlert { rule_id: rd.id, title: rd.title, severity: rd.severity, confidence: confidence_level(scope_mode, "HUNT-CORR-040", ts.len()), tags: rd.tags, tools: ts, entities: es, evidence: ev, rationale: rd.description, remediation: rd.remediation })
                 .None => {}
             }
         }

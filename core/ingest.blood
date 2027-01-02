@@ -1,7 +1,7 @@
 // Pure-Blood universal artifact ingestor for blood-hunt (deps: [], caps: []).
-// Supports SARIF 2.1.0 (any tool incl. blood-sbom/bloodray/evtx/pcap/yara/CodeQL/Semgrep),
+// Supports SARIF 2.1.0 (any tool incl. blood-sbom/bloodray/bloodtrap/evtx/pcap/yara/CodeQL/Semgrep),
 // OCSF 1.3 (agenttap/agentir), and native JSON reports from blood-sbom, bloodray,
-// blood-evtx, blood-pcap, blood-yara, bundletrace, agentir, and agenttap.
+// bloodtrap, blood-evtx, blood-pcap, blood-yara, bundletrace, agentir, and agenttap.
 
 pub fn sha256_hex(bytes: [u8]) -> str {
     let digest = std.crypto.sha256(bytes)
@@ -81,6 +81,42 @@ fn enrich_rule_tags(tool: str, rid: str, mut tags: Vec<str>) {
         if (r_up.starts_with("DLP-") || r_up.contains("LEAK") || r_up.contains("CRED")) && !tags.contains("secret") {
             tags.push("secret")
             tags.push("attack.t1552")
+        }
+    }
+    if r_up.starts_with("BTRAP-") || t_low == "bloodtrap" {
+        if !tags.contains("bloodtrap") { tags.push("bloodtrap") }
+        if !tags.contains("runtime-trap") { tags.push("runtime-trap") }
+        if !tags.contains("parser-soundness") { tags.push("parser-soundness") }
+        if r_up == "BTRAP-001" || r_up == "BTRAP-004" || r_up == "BTRAP-007" || r_up == "BTRAP-013" || r_up == "BTRAP-014" || r_up == "BTRAP-015" {
+            if !tags.contains("integer-overflow") { tags.push("integer-overflow") }
+            if !tags.contains("bounds") { tags.push("bounds") }
+        }
+        if r_up == "BTRAP-001" || r_up == "BTRAP-002" || r_up == "BTRAP-007" || r_up == "BTRAP-009" || r_up == "BTRAP-010" || r_up == "BTRAP-012" || r_up == "BTRAP-013" || r_up == "BTRAP-014" {
+            if !tags.contains("supply-chain") { tags.push("supply-chain") }
+        }
+        if r_up == "BTRAP-002" || r_up == "BTRAP-006" || r_up == "BTRAP-011" {
+            if !tags.contains("dos") { tags.push("dos") }
+        }
+        if r_up == "BTRAP-003" {
+            if !tags.contains("utf8") { tags.push("utf8") }
+            if !tags.contains("slice-trap") { tags.push("slice-trap") }
+        }
+        if r_up == "BTRAP-005" {
+            if !tags.contains("float-cast") { tags.push("float-cast") }
+        }
+        if r_up == "BTRAP-006" {
+            if !tags.contains("hashdos") { tags.push("hashdos") }
+        }
+        if r_up == "BTRAP-008" {
+            if !tags.contains("pattern-match") { tags.push("pattern-match") }
+        }
+        if r_up == "BTRAP-009" {
+            if !tags.contains("unsafe") { tags.push("unsafe") }
+            if !tags.contains("memory-safety") { tags.push("memory-safety") }
+            if !tags.contains("cwe-119") { tags.push("cwe-119") }
+        }
+        if r_up == "BTRAP-010" || r_up == "BTRAP-012" {
+            if !tags.contains("capability") { tags.push("capability") }
         }
     }
 }
@@ -1117,9 +1153,12 @@ fn ingest_single_json_object(raw: [u8], source_name: str, mut out: Vec<HuntFindi
         return
     }
     let root_tool_name = match j_opt(root, "tool") { .Some(tc) => j_str(tc, "name"), .None => "" }
+    let root_tool_str = std.text.ascii_lower_str(j_str(root, "tool").trim().clone())
     let is_bt_native = schema.starts_with("bundletrace") || std.text.ascii_lower_str(root_tool_name.trim().clone()) == "bundletrace"
-    if is_bt_native || schema.starts_with("agentir") || schema.starts_with("agenttap") || j_opt(root, "class_uid").is_some() {
+    let is_btrap_native = schema.starts_with("bloodtrap") || root_tool_str == "bloodtrap"
+    if is_bt_native || is_btrap_native || schema.starts_with("agentir") || schema.starts_with("agenttap") || j_opt(root, "class_uid").is_some() {
         let inferred = if is_bt_native { "bundletrace" }
+            else if is_btrap_native { "bloodtrap" }
             else if schema.starts_with("agentir") { "agentir" }
             else if schema.starts_with("agenttap") { "agenttap" }
             else {
@@ -1129,7 +1168,7 @@ fn ingest_single_json_object(raw: [u8], source_name: str, mut out: Vec<HuntFindi
                 }
                 if prod.len() > 0u64 { prod } else { "agenttap" }
             }
-        let tgt = j_str(root, "target")
+        let tgt = pick_nonempty(j_str(root, "target"), j_str(root, "root"))
         let tgt_val = if tgt.len() > 0u64 { tgt } else { source_name.clone() }
         let tgt_ent = normalize_entity(tgt_val)
         match j_opt(root, "findings") {
