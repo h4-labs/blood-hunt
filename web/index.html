@@ -25,22 +25,27 @@
   button.btn:hover, button.tab:hover { border-color:var(--blue); }
   button.pill { border-radius:999px; padding:3px 9px; font-size:11px; }
   button.pill.active, button.tab.active { border-color:var(--blue); color:var(--blue); background:#1f2937; }
-  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px; margin:14px 0; }
-  .kpi { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:11px 13px; }
-  .kpi .lbl { color:var(--dim); font-size:11px; text-transform:uppercase; }
-  .kpi .val { font-size:21px; font-weight:700; margin-top:2px; }
+  .kpis { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:10px; margin:14px 0; }
+  @media (max-width:1040px) { .kpis { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+  @media (max-width:600px) { .kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  .kpi { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:11px 12px; min-width:0; }
+  .kpi .lbl { color:var(--dim); font-size:10.5px; text-transform:uppercase; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .kpi .val { font-size:20px; font-weight:700; margin-top:2px; white-space:nowrap; }
   .custody-bar { background:var(--panel); border:1px solid var(--line); border-left:3px solid var(--ok); border-radius:6px; padding:9px 12px; margin:10px 0; font-size:11px; color:var(--ok); word-break:break-all; }
   .graph-wrap { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; overflow:auto; }
+  .graph-wrap svg { display:block; margin:0 auto; max-width:100%; height:auto; }
   .graph-node { cursor:pointer; transition:opacity .15s; }
-  .sev { padding:2px 6px; border-radius:4px; font-size:11px; font-weight:700; text-transform:uppercase; }
+  .sev { display:inline-block; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:700; text-transform:uppercase; white-space:nowrap; }
   .sev.critical { background:#490202; color:var(--red); }
   .sev.high { background:#4a2600; color:var(--amber); }
   .sev.medium { background:#3b2f00; color:var(--yellow); }
   .sev.low { background:#0c2d6b; color:var(--blue); }
-  .tag { display:inline-block; padding:1px 6px; margin:1px 2px; border-radius:999px; border:1px solid var(--line); color:var(--dim); font-size:11px; }
+  .tag { display:inline-block; padding:1px 6px; margin:1px 2px; border-radius:999px; border:1px solid var(--line); color:var(--dim); font-size:11px; white-space:nowrap; }
+  .tbl-wrap { overflow-x:auto; }
   table { width:100%; border-collapse:collapse; font-size:12px; background:var(--panel); border:1px solid var(--line); margin-top:8px; }
-  th, td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--line); vertical-align:top; word-break:break-word; }
-  th { color:var(--dim); background:var(--panel2); }
+  th, td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--line); vertical-align:top; word-break:normal; overflow-wrap:anywhere; }
+  th { color:var(--dim); background:var(--panel2); white-space:nowrap; }
+  #tab-alerts td:nth-child(1), #tab-alerts td:nth-child(2), #tab-alerts td:nth-child(3), #tab-alerts td:nth-child(6), #tab-tactics td:nth-child(1), #tab-tactics td:nth-child(2), #tab-tactics td:nth-child(3) { white-space:nowrap; }
   pre.out { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; max-height:460px; white-space:pre-wrap; font-size:12px; }
   .hidden { display:none !important; }
   .swimlane { display:grid; grid-template-columns:150px 1fr; gap:8px; align-items:center; padding:8px; border-bottom:1px solid var(--line); background:var(--panel); }
@@ -105,11 +110,11 @@
     </section>
     <section id="tab-alerts" class="hidden">
       <div class="pills" id="tagPills"></div>
-      <table><thead><tr><th>Sev</th><th>Conf</th><th>Rule</th><th>Title</th><th>Tools</th><th>Entities</th><th>Tags</th><th>Evidence</th></tr></thead><tbody id="corrBody"></tbody></table>
+      <div class="tbl-wrap"><table><thead><tr><th>Sev</th><th>Conf</th><th>Rule</th><th>Title</th><th>Tools</th><th>Entities</th><th>Tags</th><th>Evidence</th></tr></thead><tbody id="corrBody"></tbody></table></div>
     </section>
     <section id="tab-tactics" class="hidden">
       <div class="graph-wrap" id="tacticBox"></div>
-      <table><thead><tr><th>Entity</th><th>Score</th><th>Grade</th><th>Stages</th><th>Corrs</th><th>Findings</th><th>Tools</th><th>Top Rules</th></tr></thead><tbody id="entityRiskBody"></tbody></table>
+      <div class="tbl-wrap"><table><thead><tr><th>Entity</th><th>Score</th><th>Grade</th><th>Stages</th><th>Corrs</th><th>Findings</th><th>Tools</th><th>Top Rules</th></tr></thead><tbody id="entityRiskBody"></tbody></table></div>
     </section>
     <section id="tab-swimlanes" class="hidden">
       <div id="swimlaneBox"></div>
