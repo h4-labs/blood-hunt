@@ -6,6 +6,8 @@ Zero dependencies, pure Blood `0.0.30`. Accepts SARIF 2.1.0, OCSF 1.3 (incl. JSO
 
 **[Open Browser Studio](https://h4-labs.github.io/blood-hunt/)** · **[Releases](https://github.com/h4-labs/blood-hunt/releases/latest)**
 
+![blood-hunt v2.15.1 browser studio showing 7-tool Tarjan attack graph](docs/studio.png)
+
 ## Install in 10 Seconds
 
 ```bash
